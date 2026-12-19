@@ -164,6 +164,17 @@ v60 で関数が分割・改名されていたら、「役割」に合う場所�
 
 ## 移植の記録
 
+### v62.4.2 → v64.1.1（2026-12）
+
+- 方法: `git fetch --no-tags https://github.com/teamhimeh/simutrans refs/tags/v64_1_1:refs/tags/otrp-v64_1_1` → `git merge otrp-v64_1_1`
+  （間の v62.5〜v62.5.2、v63〜v63.5、v64、v64.1 は v64.1.1 に含まれるので、まとめて 1 回で取り込んだ。本家 81 コミット）
+- 衝突: 本家が simple tool の最後に `TOOL_SWITCH_PREV_PLAYER` を足した（simmenu.h / simmenu.cc）。本家のツールを先に、
+  `TOOL_INTERLOCKING` を最後にして解決。フック H1〜H9 はすべて元の場所に残った。
+- 本家の変更のうち連動盤に関係しそうなもの: 選択信号の停止位置（#801・#805。連動盤の信号の判断は選択信号の処理を参考にしている）、
+  同じ番線に複数の編成（#767）、連結の不具合修正（#797・#804）、予約なしで走るときの信号の確認（#796）。全テストで確認する。
+- 作業環境を作り直した（クラウドのコンテナが新しくなり、ビルドの設定・MinGW・テスト用の作業フォルダが消えていたため）。
+  手順は下の「作業環境を作り直す」。
+
 ### プルリクエスト nain76/TID_simutrans#1 の取り込み（2026-10）
 
 - 全区間在線・OuDiaSecond 連携・遅延推定・駅名エイリアス・中継点付き進路・登録進路の優先を取り込んだ。
@@ -276,6 +287,23 @@ make -j4
 # 作業ディレクトリ: simutrans/ の config, text, script, themes, font と pak64 を置き、
 #   pak64/scenario/il-test を interlocking/tests/il-test へのリンク（またはコピー）にする
 python3 interlocking/tests/run_test.py --sim build/default/sim --workdir <作業ディレクトリ>
+```
+
+## 作業環境を作り直す（新しいコンテナで）
+
+```sh
+# 1. ヘッドレス版（テスト用）。config.* はリポジトリに入れない
+printf 'BACKEND = posix\nCOLOUR_DEPTH = 0\nOSTYPE = linux\nMULTI_THREAD = 1\nDEBUG = 1\nOPTIMISE = 0\nWITH_REVISION = 0\n' > config.default
+make -j$(nproc)
+
+# 2. テスト用の作業フォルダ <wd>: simutrans/ の config text script themes font と pak64
+#    pak64 は https://downloads.sourceforge.net/project/simutrans/pak64/124-0/simupak64-124-0.zip
+#    （zip の中の simutrans/pak を <wd>/pak64 として置く）
+#    テスト用シナリオは interlocking/tests/il-* へのリンクにする
+for sc in il-test il-tandem il-coupling il-via; do ln -sfn "$PWD/interlocking/tests/$sc" <wd>/pak64/scenario/$sc; done
+
+# 3. Windows 版: MinGW（g++-mingw-w64-x86-64-posix）と cmake を入れてから
+sh interlocking/tools/build_windows.sh <作業フォルダ>
 ```
 
 ## AI に移植を頼む場合の依頼文テンプレート
