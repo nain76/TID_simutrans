@@ -114,7 +114,7 @@ class factory_site_searcher_t: public building_placefinder_t  {
 
 	factory_desc_t::site_t site;
 public:
-	factory_site_searcher_t(karte_t* welt, factory_desc_t::site_t site_) : building_placefinder_t(welt), site(site_) {}
+	factory_site_searcher_t(karte_t* welt, factory_desc_t::site_t site_, const building_desc_t *desc_ = NULL, bool ignore_clearance_ = false) : building_placefinder_t(welt, -1, desc_, ignore_clearance_), site(site_) {}
 
 	bool is_area_ok(koord pos, sint16 w, sint16 h, climate_bits cl) const OVERRIDE
 	{
@@ -340,7 +340,7 @@ void factory_builder_t::find_producer(weighted_vector_tpl<const factory_desc_t *
 }
 
 
-bool factory_builder_t::check_construction_site(koord pos, koord size, factory_desc_t::site_t site, bool is_factory, climate_bits cl)
+bool factory_builder_t::check_construction_site(koord pos, koord size, factory_desc_t::site_t site, bool is_factory, climate_bits cl, const building_desc_t *desc, bool ignore_clearance)
 {
 	// check for water (no shore in sight!)
 	if(site==factory_desc_t::Water) {
@@ -355,7 +355,7 @@ bool factory_builder_t::check_construction_site(koord pos, koord size, factory_d
 	}
 	else {
 		if (is_factory  &&  site!=factory_desc_t::Land) {
-			return factory_site_searcher_t(welt, site).is_area_ok(pos, size.x, size.y, cl);
+			return factory_site_searcher_t(welt, site, desc, ignore_clearance).is_area_ok(pos, size.x, size.y, cl);
 		}
 		else {
 			// check on land
@@ -363,7 +363,7 @@ bool factory_builder_t::check_construction_site(koord pos, koord size, factory_d
 			if( !welt->is_within_limits(pos)  || is_factory_at(pos.x, pos.y)  ) {
 				return false;
 			}
-			return welt->square_is_free(pos, size.x, size.y, NULL, cl);
+			return welt->square_is_free(pos, size.x, size.y, NULL, cl, desc, ignore_clearance);
 		}
 	}
 	return true;
@@ -401,7 +401,7 @@ koord3d factory_builder_t::find_random_construction_site(koord pos, int radius, 
 		k = koord( pos.x - radius + (index % diam), pos.y - radius + (index / diam) );
 
 		// check place (it will actually check an grosse.x/y size rectangle, so we can iterate over less tiles)
-		if(  factory_builder_t::check_construction_site(k, size, site, is_factory, climates)  ) {
+		if(  factory_builder_t::check_construction_site(k, size, site, is_factory, climates, desc, ignore_climates)  ) {
 			// then accept first hit
 			if (site != factory_desc_t::Water && site != factory_desc_t::Land) {
 				DBG_MESSAGE("factory_builder_t::find_random_construction_site","Found spot for %d at %s / %d\n", site, k.get_str(), max_iterations);
@@ -691,12 +691,12 @@ int factory_builder_t::build_link(koord3d* parent, const factory_desc_t* info, s
 		 */
 		bool is_rotate=info->get_building()->get_all_layouts()>1  &&  size.x!=size.y  &&  info->get_building()->can_rotate();
 		// first try with standard orientation
-		koord k = factory_site_searcher_t(welt, factory_desc_t::City).find_place(city->get_pos(), size.x, size.y, cl );
+		koord k = factory_site_searcher_t(welt, factory_desc_t::City, info->get_building(), ignore_climates).find_place(city->get_pos(), size.x, size.y, cl );
 
 		// second try: rotated
 		koord k1 = koord::invalid;
 		if (is_rotate  &&  (k == koord::invalid  ||  simrand(256)<128)) {
-			k1 = factory_site_searcher_t(welt, factory_desc_t::City).find_place(city->get_pos(), size.y, size.x, cl );
+			k1 = factory_site_searcher_t(welt, factory_desc_t::City, info->get_building(), ignore_climates).find_place(city->get_pos(), size.y, size.x, cl );
 		}
 
 		rotate = simrand( info->get_building()->get_all_layouts() );
@@ -792,7 +792,7 @@ int factory_builder_t::build_chain_link(const fabrik_t* our_fab, const factory_d
 	}
 
 	// how much do we need?
-	sint32 consumption = our_fab->get_base_production()*supplier->get_consumption();
+	sint64 consumption = (sint64)our_fab->get_base_production()*supplier->get_consumption();
 
 	slist_tpl<factories_to_crossconnect_t> factories_to_correct;
 	slist_tpl<fabrik_t *> new_factories;           // since the cross-correction must be done later
@@ -801,7 +801,7 @@ int factory_builder_t::build_chain_link(const fabrik_t* our_fab, const factory_d
 	int lcount = supplier->get_supplier_count();
 	int lfound = 0; // number of found producers
 
-	DBG_MESSAGE("factory_builder_t::build_chain_link","supplier_count %i, lcount %i (need %i of %s)",info->get_supplier_count(),lcount,consumption,ware->get_name());
+	DBG_MESSAGE("factory_builder_t::build_chain_link","supplier_count %i, lcount %i (need %lld of %s)",info->get_supplier_count(),lcount,consumption,ware->get_name());
 
 	// search if there already is one or two (cross-connect everything if possible)
 	FOR(slist_tpl<fabrik_t*>, const fab, welt->get_fab_list()) {
@@ -821,7 +821,7 @@ int factory_builder_t::build_chain_link(const fabrik_t* our_fab, const factory_d
 				const factory_desc_t* const fd = fab->get_desc();
 				for (uint gg = 0; gg < fd->get_product_count(); gg++) {
 					if (fd->get_product(gg)->get_output_type() == ware && fab->get_lieferziele().get_count() < 10) { // does not make sense to split into more ...
-						sint32 production_left = fab->get_base_production() * fd->get_product(gg)->get_factor();
+						sint64 production_left = (sint64)fab->get_base_production() * fd->get_product(gg)->get_factor();
 						const vector_tpl <koord> & lieferziele = fab->get_lieferziele();
 
 						// decrease remaining production by supplier demand
@@ -830,7 +830,7 @@ int factory_builder_t::build_chain_link(const fabrik_t* our_fab, const factory_d
 							fabrik_t* const zfab = fabrik_t::get_fab(i);
 							for(int zz=0;  zz<zfab->get_desc()->get_supplier_count();  zz++) {
 								if(zfab->get_desc()->get_supplier(zz)->get_input_type()==ware) {
-									production_left -= zfab->get_base_production()*zfab->get_desc()->get_supplier(zz)->get_consumption();
+									production_left -= (sint64)zfab->get_base_production()*zfab->get_desc()->get_supplier(zz)->get_consumption();
 									break;
 								}
 							}
@@ -841,7 +841,7 @@ int factory_builder_t::build_chain_link(const fabrik_t* our_fab, const factory_d
 							if(production_left>0) {
 								consumption -= production_left;
 								fab->add_lieferziel(our_fab->get_pos().get_2d());
-								DBG_MESSAGE("factory_builder_t::build_chain_link","supplier %s can supply approx %i of %s to us", fd->get_name(), production_left, ware->get_name());
+								DBG_MESSAGE("factory_builder_t::build_chain_link","supplier %s can supply approx %lld of %s to us", fd->get_name(), production_left, ware->get_name());
 							}
 							else {
 								/* we steal something; however the total capacity
@@ -943,10 +943,10 @@ int factory_builder_t::build_chain_link(const fabrik_t* our_fab, const factory_d
 		const factory_desc_t* const fd = fab->get_desc();
 		for (uint gg = 0; gg < fab->get_desc()->get_product_count(); gg++) {
 			if (fd->get_product(gg)->get_output_type() == ware) {
-				sint32 production = fab->get_base_production() * fd->get_product(gg)->get_factor();
+				sint64 production = (sint64)fab->get_base_production() * fd->get_product(gg)->get_factor();
 				// the take care of how much this factory could supply
 				consumption -= production;
-				DBG_MESSAGE("factory_builder_t::build_chain_link", "new supplier %s can supply approx %i of %s to us", fd->get_name(), production, ware->get_name());
+				DBG_MESSAGE("factory_builder_t::build_chain_link", "new supplier %s can supply approx %lld of %s to us", fd->get_name(), production, ware->get_name());
 				break;
 			}
 		}

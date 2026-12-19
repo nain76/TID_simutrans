@@ -216,6 +216,8 @@ void convoi_t::init(player_t *player)
 	invalid_convoy = false;
 
 	drive_without_reservation = false;
+
+	section_evaluating = false;
 }
 
 
@@ -499,6 +501,14 @@ DBG_MESSAGE("convoi_t::finish_rd()","state=%s, next_stop_index=%d", state_names[
 			sint16 step_pos = 0;
 			koord3d drive_pos;
 			uint8 const diagonal_vehicle_steps_per_tile = (uint8)(130560U / welt->get_settings().get_pak_diagonal_multiplier());
+			// A convoy put ashore by a carrier loads with all its vehicles stacked on the landing
+			// tile at the same step (see disembark_convoy()) until vorfahren() lays them out on
+			// departure. That is no broken convoy: realigning it would push it off its stop and
+			// leave it WAITING_FOR_CLEARANCE, so it would no longer wait for coupling.
+			bool landed = state==LOADING;
+			for(  uint8 i=1;  landed  &&  i<anz_vehikel;  i++  ) {
+				landed = fahr[i]->get_pos()==fahr[0]->get_pos()  &&  fahr[i]->get_steps()==fahr[0]->get_steps();
+			}
 			for( uint8 i=0;  i<anz_vehikel;  i++ ) {
 				vehicle_t* v = fahr[i];
 				v->set_leading( i==0 );
@@ -515,7 +525,7 @@ DBG_MESSAGE("convoi_t::finish_rd()","state=%s, next_stop_index=%d", state_names[
 				// if version is 99.17 or lower, some convois are broken, i.e. had too large gaps between vehicles
 				// SHIPPED convoys hold no tile, so their saved positions are stale by design and
 				// must never trigger realignment - move_to() would put them back on the map.
-				if(  !realign_position  &&  state!=INITIAL  &&  state!=LEAVING_DEPOT  &&  state != COUPLED  &&  state != COUPLED_LOADING  &&  state != SHIPPED  ) {
+				if(  !realign_position  &&  !landed  &&  state!=INITIAL  &&  state!=LEAVING_DEPOT  &&  state != COUPLED  &&  state != COUPLED_LOADING  &&  state != SHIPPED  ) {
 					if(  i==0  ) {
 						step_pos = v->get_steps();
 					}
@@ -720,6 +730,149 @@ DBG_MESSAGE("convoi_t::finish_rd()","next_stop_index=%d", next_stop_index );
 		}
 		reserve_route();
 	}
+}
+
+
+void convoi_t::repair_coupling_links_after_load( const vector_tpl<convoi_t*> &loaded )
+{
+	// parent_convoi is not saved, finish_rd() rebuilds it. Until then it is free to be used as
+	// the "already pulled by" marker of this pass; it is cleared again at the end.
+	FOR( vector_tpl<convoi_t*>, const cnv, loaded ) {
+		cnv->parent_convoi = convoihandle_t();
+	}
+
+	// 1) validate every link parent -> child
+	FOR( vector_tpl<convoi_t*>, const cnv, loaded ) {
+		const convoihandle_t child = cnv->coupling_convoi;
+		if(  !child.is_bound()  ) {
+			if(  child.get_id()!=0  ) {
+				dbg->error( "convoi_t::repair_coupling_links_after_load()", "%s is coupled with the non-existing convoy %u => uncoupled", cnv->get_name(), child.get_id() );
+			}
+			cnv->coupling_convoi = convoihandle_t();
+			continue;
+		}
+		convoi_t *const c = child.get_rep();
+		const char *reason = NULL;
+		if(  c == cnv  ) {
+			reason = "coupled with itself";
+		}
+		else if(  cnv->state == INITIAL  ) {
+			// coupled in a depot: both have to stand in the same depot
+			if(  c->state != INITIAL  ) {
+				reason = "a convoy in a depot pulls a convoy on the map";
+			}
+			else if(  c->home_depot != cnv->home_depot  ) {
+				reason = "the coupled convoys are in different depots";
+			}
+		}
+		else if(  cnv->state == SHIPPED  ) {
+			if(  c->state != SHIPPED  ) {
+				reason = "a shipped convoy pulls a convoy that is not shipped";
+			}
+		}
+		else {
+			// the parent is on the map
+			if(  c->state == INITIAL  ) {
+				// the child was filed into a depot without being uncoupled. Its cars would be
+				// dragged along by the parent while it is listed in the depot at the same time.
+				reason = "a convoy on the map pulls a convoy in a depot";
+			}
+			else if(  c->state == SHIPPED  ) {
+				reason = "a convoy on the map pulls a shipped convoy";
+			}
+			else if(  c->state != COUPLED  &&  c->state != COUPLED_LOADING  ) {
+				// Both are on the map and the cars stand behind the parent, so the link is real;
+				// only the child's state is wrong (e.g. EDIT_SCHEDULE while coupled).
+				dbg->error( "convoi_t::repair_coupling_links_after_load()", "coupled child %s of %s has state %s => set to coupled", c->get_name(), cnv->get_name(), state_names[c->state] );
+				if(  c->state == EDIT_SCHEDULE  &&  c->schedule  ) {
+					c->schedule->finish_editing();
+				}
+				c->state = cnv->is_loading() ? COUPLED_LOADING : COUPLED;
+			}
+		}
+		if(  !reason  &&  c->parent_convoi.is_bound()  ) {
+			// the same convoy must not be pulled twice (e.g. in a depot and on the map at once);
+			// the first valid parent keeps it
+			dbg->error( "convoi_t::repair_coupling_links_after_load()", "%s is already pulled by %s", c->get_name(), c->parent_convoi->get_name() );
+			reason = "the child is already pulled by another convoy";
+		}
+		if(  reason  ) {
+			dbg->error( "convoi_t::repair_coupling_links_after_load()", "%s (state %s) and child %s (state %s): %s => uncoupled",
+				cnv->get_name(), state_names[cnv->state], c->get_name(), state_names[c->state], reason );
+			cnv->coupling_convoi = convoihandle_t();
+			continue;
+		}
+		c->parent_convoi = cnv->self;
+	}
+
+	// 2) loops: in a closed ring every convoy has a parent, so walking up never ends
+	const uint32 max_steps = loaded.get_count();
+	FOR( vector_tpl<convoi_t*>, const cnv, loaded ) {
+		convoihandle_t p = cnv->parent_convoi;
+		uint32 steps = 0;
+		while(  p.is_bound()  &&  p.get_rep() != cnv  &&  steps++ < max_steps  ) {
+			p = p->parent_convoi;
+		}
+		if(  p.is_bound()  ) {
+			// back at ourselves (or no end found): open the ring in front of us
+			dbg->error( "convoi_t::repair_coupling_links_after_load()", "coupling chain of %s is a loop => uncoupled from %s", cnv->get_name(), cnv->parent_convoi->get_name() );
+			cnv->parent_convoi->coupling_convoi = convoihandle_t();
+			cnv->parent_convoi = convoihandle_t();
+		}
+	}
+
+	// 3) orphans: a COUPLED convoy that nobody pulls would stand on the map forever
+	FOR( vector_tpl<convoi_t*>, const cnv, loaded ) {
+		if(  !cnv->parent_convoi.is_bound()  &&  (cnv->state == COUPLED  ||  cnv->state == COUPLED_LOADING)  ) {
+			dbg->error( "convoi_t::repair_coupling_links_after_load()", "%s is coupled, but no convoy pulls it => drives alone", cnv->get_name() );
+			// the same states uncouple_convoi() gives to a released child
+			cnv->state = cnv->state == COUPLED_LOADING ? LOADING : ROUTING_1;
+		}
+	}
+
+	FOR( vector_tpl<convoi_t*>, const cnv, loaded ) {
+		cnv->parent_convoi = convoihandle_t();
+	}
+}
+
+
+void convoi_t::cut_from_parent_convoi()
+{
+	if(  !parent_convoi.is_bound()  ) {
+		return;
+	}
+	const convoihandle_t p = parent_convoi;
+	const convoihandle_t head = get_most_parent_convoi();
+
+	// The chain reserves the tiles of all its cars for the head (see reserve_route()).
+	// Release the part our cars (and our children's) stand on, as uncouple_convoi() hands over.
+	route_t const *r = p->get_route();
+	if(  r  &&  r->get_count() > 0  &&  anz_vehikel > 0  &&  p->anz_vehikel > 0  ) {
+		const uint32 from = max( find_most_child_convoi()->back()->get_route_index(), 1u ) - 1;
+		const uint32 to   = min( (uint32)max( p->back()->get_route_index(), 1u ) - 1, r->get_count() );
+		for(  uint32 i = from;  i < to;  i++  ) {
+			const koord3d pos = r->at(i);
+			if(  grund_t *gr = welt->lookup( pos )  ) {
+				if(  schiene_t *sch = obj_cast<schiene_t>( gr->get_weg( p->front()->get_waytype(), r->get_corner_set(i) ) )  ) {
+					if(  sch->is_reserved_by( head )  ) {
+						sch->unreserve( head );
+					}
+				}
+			}
+			head->unreserve_pos( pos );
+		}
+	}
+
+	p->coupling_convoi = convoihandle_t();
+	if(  p->anz_vehikel > 0  ) {
+		p->back()->set_last( true );
+	}
+	parent_convoi = convoihandle_t();
+	if(  anz_vehikel > 0  ) {
+		front()->set_leading( true );
+	}
+	head->must_recalc_min_top_speed();
+	head->must_recalc_friction_weight();
 }
 
 
@@ -1393,13 +1546,9 @@ vehicle_t* find_convoy_on_tile(grund_t* const gr, convoihandle_t cnv) {
 bool convoi_t::drive_to()
 {
 	if(  anz_vehikel>0  ) {
-		convoihandle_t c = self;
-		bool stop_next=true;
-		while(  c.is_bound()  ) {
-			stop_next&=c->is_users_at_next_stop();
-			c=c->get_coupling_convoi();
-		}
-		if(  !stop_next  ) {
+		// Skip the next entry only if every coupled convoy has a skip section without
+		// demand there (see chain_wants_stop_at_offset()).
+		if(  !chain_wants_stop_at_offset(0)  ) {
 			// skip next stop!
 			next_stop_button_pressed();
 			set_state(ROUTING_1);
@@ -1781,10 +1930,8 @@ void convoi_t::step()
 					}
 
 					// release departure slot if needed.
-					if(  h.is_bound()  &&  scheduled_departure_time>0  ) {
-						h->erase_departure(scheduled_departure_time, self);
-						scheduled_departure_time = 0;
-					}
+					// h is found from the front vehicle. If it is not on the platform, release_departure_slot() finds the halt.
+					release_departure_slot(h);
 				}
 			}
 			break;
@@ -2112,12 +2259,71 @@ void convoi_t::new_month()
 
 void convoi_t::betrete_depot(depot_t *dep, bool is_loading)
 {
+	section_decisions.clear();
+
 	// Convoy shipping: anything still aboard has to be dealt with before we file ourselves
 	// away. This is done here rather than by forbidding depot entry for a loaded carrier:
 	// there are many ways into a depot (the depot tool, the schedule, send_to_depot*, player
 	// liquidation, save/load repair) and a single missed one would leak or crash a convoy.
 	if(  is_carrying_convoys()  ) {
 		disembark_all_forced();
+	}
+
+	// A coupled child must never be filed away alone: the parent would keep pulling our cars
+	// while we are listed in the depot, i.e. the same convoy would exist twice. Callers are
+	// expected to send the head of the chain; if one does not, release us from the parent first.
+	if(  parent_convoi.is_bound()  ) {
+		dbg->error( "convoi_t::betrete_depot()", "%s is pulled by %s => uncoupled before entering the depot", get_name(), parent_convoi->get_name() );
+		parent_convoi->uncouple_convoi();
+	}
+
+	// A depot only takes convoys of its own player and of a waytype it accepts. A chain of
+	// several companies has to be split, otherwise another player's convoy would be filed
+	// away in our depot (and sold, edited or started from there by us). Callers are not
+	// reliable about this: send_to_specific_depot() and arriving by schedule never checked,
+	// and a convoy coming off a ship is teleported here with its whole chain.
+	// Not while loading a game: the saved depot lists are taken as they are.
+	if(  !is_loading  ) {
+		convoihandle_t prev = self;
+		for(  convoihandle_t k = coupling_convoi;  k.is_bound();  prev = k, k = k->get_coupling_convoi()  ) {
+			if(  k->get_owner() == dep->get_owner()  &&  k->anz_vehikel > 0  &&  dep->can_accept_waytype( k->front()->get_desc()->get_waytype() )  ) {
+				continue;
+			}
+			// aboard a carrier, or teleported: its cars stand on no tile
+			const bool on_map = k->anz_vehikel > 0  &&  !k->front()->get_flag( obj_t::not_on_map );
+			const convoihandle_t rest = prev->uncouple_convoi( on_map );
+			dbg->message( "convoi_t::betrete_depot()", "%s cannot enter the depot at %s of %s => uncoupled from %s",
+				rest->get_name(), dep->get_pos().get_str(), get_name(), prev->get_name() );
+			if(  on_map  ) {
+				// It stays on the map and runs on by itself. Another company's depot is no stop
+				// for it, so drop the entry send_to_depot*() put into the whole chain's schedules.
+				for(  convoihandle_t r = rest;  r.is_bound();  r = r->get_coupling_convoi()  ) {
+					schedule_t *s = r->get_schedule();
+					bool removed = false;
+					for(  int i = s ? s->get_count()-1 : -1;  i >= 0  &&  s->get_count() > 1;  i--  ) {
+						if(  s->at(i).pos == dep->get_pos()  ) {
+							s->set_current_stop( i );
+							s->remove();
+							removed = true;
+						}
+					}
+					if(  removed  ) {
+						r->set_schedule( s );
+					}
+				}
+				cbuffer_t buf;
+				buf.printf( translator::translate("%s was uncoupled from %s: it cannot enter that depot."), rest->get_name(), prev->get_name() );
+				welt->get_message()->add_message( buf, rest->get_pos().get_2d(), message_t::warnings, PLAYER_FLAG|rest->get_owner()->get_player_nr(), IMG_EMPTY );
+			}
+			else {
+				// No tile to stay on: it goes to a depot of its own owner. Only a safety net -
+				// teleport_to_nearest_depot() unchains such chains before it calls us.
+				dbg->warning( "convoi_t::betrete_depot()", "off-map %s reached the depot still coupled", rest->get_name() );
+				send_offmap_chain_to_depots( rest );
+			}
+			// rest and everything behind it is gone from our chain now
+			break;
+		}
 	}
 
 	// first remove reservation, if train is still on track
@@ -2129,6 +2335,10 @@ void convoi_t::betrete_depot(depot_t *dep, bool is_loading)
 	convoihandle_t child = c->get_coupling_convoi();
 	const bool coupling_arrived_depot = child.is_bound();
 	while(c.is_bound()) {
+		// a coupled child may be a carrier too; the head's cargo was handled above
+		if(  c != self  &&  c->is_carrying_convoys()  ) {
+			c->disembark_all_forced();
+		}
 		c->uncouple_convoi();
 		if( c->reversed ) {
 			// reversing in depot flag is recorded in c->reversing_needed
@@ -2343,16 +2553,18 @@ void convoi_t::ziel_erreicht()
 					// another convoy on this tile may well be standing on the other lane.
 					continue;
 				}
-				if(  v->get_convoi()->self != get_convoi_coupling_in_progress()  ) {
+				if(  !get_convoi_coupling_in_progress().is_bound()  ) {
 					// we can skip this checklist if it already knows the coupling target convoy.
 					// if there are many convoys in the same tile, the coupled convoy is the front or end convoy!
 					if(  (   (v->get_direction()&front()->get_direction())==0  &&  v->get_convoi()->is_coupled()  )  ||  (  (v->get_direction()&self->front()->get_direction())!=0  &&  v->get_convoi()->get_coupling_convoi().is_bound()  )  ) {
 						continue;
 					}
+				} else if (v->get_convoi()->self != get_convoi_coupling_in_progress()) {
+					continue;
 				}
 				// there is a suitable waiting convoy for coupling -> this is coupling point.
 				akt_speed = 0;
-				if(  halt.is_bound() &&  gr->get_weg_ribi(v->get_waytype())!=0  ) {
+				if(  halt.is_bound() &&  gr->get_weg_ribi_unmasked(v->get_waytype())!=0  ) {
 					halt->book(1, HALT_CONVOIS_ARRIVED);
 					c = self;
 					while(  c.is_bound()  ) {
@@ -2403,7 +2615,7 @@ void convoi_t::ziel_erreicht()
 		convoihandle_t cc = get_convoi_coupling_in_progress();
 		if(  cc.is_bound()  &&  can_start_coupling(cc.get_rep())  &&  cc->is_loading()  ) {
 			akt_speed = 0;
-			if(  halt.is_bound()  &&  gr->get_weg_ribi(front()->get_waytype()) != 0  ) {
+			if(  halt.is_bound()  &&  gr->get_weg_ribi_unmasked(front()->get_waytype()) != 0  ) {
 				halt->book(1, HALT_CONVOIS_ARRIVED);
 				c = self;
 				while(  c.is_bound()  ) {
@@ -2444,7 +2656,13 @@ void convoi_t::ziel_erreicht()
 	}
 
 	// no depot reached, no coupling, check for stop!
-	if(  halt.is_bound() &&  gr->get_weg_ribi(v->get_waytype())!=0 && !schedule->get_current_entry().is_pass_stop()  ) {
+	// The way test only asks whether there is a way of ours here at all, so it has to use the
+	// unmasked ribi: one-way signs, signals and a road's one-way overtaking mode mask out
+	// directions, and on a dead-end stop (a quay ramp, a terminus) they can mask out every
+	// direction. The masked ribi is then 0 and a perfectly good stop was taken for a
+	// waypoint - the schedule advanced on the spot, so e.g. a START_SHIPPED convoy never
+	// waited for its carrier.
+	if(  halt.is_bound() &&  gr->get_weg_ribi_unmasked(v->get_waytype())!=0 && !schedule->get_current_entry().is_pass_stop()  ) {
 		// seems to be a stop, so book the money for the trip
 		halt->book(1, HALT_CONVOIS_ARRIVED);
 		c = self;
@@ -2772,6 +2990,9 @@ bool convoi_t::set_schedule(schedule_t * f)
 			delete schedule;
 		}
 		schedule = f;
+		// the section indices of the old schedule do not apply to the new one.
+		// (next_stop_button_pressed() passes the same schedule: keep the decisions.)
+		section_decisions.clear();
 		if(  changed  ) {
 			// if line is unset or schedule is changed
 			// -> register stops from new schedule
@@ -2988,6 +3209,11 @@ void convoi_t::vorfahren()
 	// is driving direction not change?
 	ribi_t::ribi neue_richtung_rwr = ribi_t::backward(front()->calc_direction(route.front(), route.at(min(1, route.get_count() - 1))));
 	bool const go_same_direction = (neue_richtung_rwr&alte_richtung)==0;
+	if(  front()->get_waytype()==air_wt  &&  go_same_direction  ) {
+		// hat_gehalten() marks an aircraft as reversed (pushback) when it leaves a stop.
+		// On a stop longer than one tile it may leave forward or sideways: no pushback then.
+		reversed = false;
+	}
 	// Whether the lane must be held across this departure. It cannot be stored in the member yet:
 	// the vehicle repositioning below (move_to()/do_drive()) calls enter_tile(), which consumes the
 	// flag. The member is set further down, right before can_enter_tile() runs.
@@ -3492,6 +3718,9 @@ void convoi_t::rdwr(loadsave_t *file)
 			fahr.resize(anz_vehikel, NULL);
 		}
 		owner = welt->get_player( owner_n );
+		if(  file->get_OTRP_version()<63  &&  owner  ) {
+			owner->book_convoi_number(1);
+		}
 
 		// sanity check for values ... plus correction
 		if(sp_soll < 0) {
@@ -3962,7 +4191,7 @@ void convoi_t::rdwr(loadsave_t *file)
 	}
 
 	if(  file->get_OTRP_version()>=40  ) {
-		std::function<void(loadsave_t*, fetched_fresh_goods_t&)> rdwr_goods = [](loadsave_t *file, fetched_fresh_goods_t &v) {
+		auto rdwr_goods = [](loadsave_t *file, fetched_fresh_goods_t &v) {
 			file->rdwr_long(v.amount);
 			file->rdwr_long(v.arrived_time);
 		};
@@ -4059,7 +4288,7 @@ void convoi_t::rdwr(loadsave_t *file)
 		// current schedule entry, which the schedule already saves as a position. Saving a
 		// halt id instead would go stale across a halt merge or rebuild, even though the
 		// position itself is still fine. See get_shipping_dest_halt().
-		std::function<void(loadsave_t*, convoihandle_t&)> rdwr_cnv = [](loadsave_t *f, convoihandle_t &c) {
+		auto rdwr_cnv = [](loadsave_t *f, convoihandle_t &c) {
 			rdwr_convoihandle_t( f, c );
 		};
 		file->rdwr_vector( shipped_convois, rdwr_cnv );
@@ -4168,7 +4397,7 @@ void convoi_t::get_freight_info(cbuffer_t & buf)
 		vector_tpl<ware_t> total_fracht;
 
 		size_t const n = goods_manager_t::get_count();
-		ALLOCA(uint32, max_loaded_waren, n);
+		ALLOCA(sint32, max_loaded_waren, n);
 		MEMZERON(max_loaded_waren, n);
 
 		for(  uint32 i = 0;  i != anz_vehikel;  ++i  ) {
@@ -4192,9 +4421,11 @@ void convoi_t::get_freight_info(cbuffer_t & buf)
 					// for pax: join according next stop
 					// for all others we *must* use target coordinates
 					if( ware.same_destination(tmp) ) {
-						tmp.menge += ware.menge;
-						ware.menge = 0;
-						break;
+						// menge is limited, so what does not fit stays in ware for another entry
+						ware.menge = tmp.add_goods(ware.menge);
+						if(  ware.menge == 0  ) {
+							break;
+						}
 					}
 				}
 
@@ -4209,46 +4440,28 @@ void convoi_t::get_freight_info(cbuffer_t & buf)
 		buf.clear();
 
 		// apend info on total capacity
-		slist_tpl <ware_t>capacity;
+		// the totals are sint32: ware_t::menge is too narrow for a whole convoy
+		slist_tpl<freight_list_sorter_t::capacity_t> capacity;
 		for (uint16 i = 0; i != n; ++i) {
 			if(max_loaded_waren[i]>0  &&  i!=goods_manager_t::INDEX_NONE) {
-				ware_t ware(goods_manager_t::get_info(i));
-				ware.menge = max_loaded_waren[i];
+				freight_list_sorter_t::capacity_t cap;
+				cap.desc = goods_manager_t::get_info(i);
+				cap.amount = max_loaded_waren[i];
 				// append to category?
-				slist_tpl<ware_t>::iterator j   = capacity.begin();
-				slist_tpl<ware_t>::iterator end = capacity.end();
-				while (j != end && j->get_desc()->get_catg_index() < ware.get_desc()->get_catg_index()) ++j;
-				if (j != end && j->get_desc()->get_catg_index() == ware.get_desc()->get_catg_index()) {
-					j->menge += max_loaded_waren[i];
+				slist_tpl<freight_list_sorter_t::capacity_t>::iterator j   = capacity.begin();
+				slist_tpl<freight_list_sorter_t::capacity_t>::iterator end = capacity.end();
+				while (j != end && j->desc->get_catg_index() < cap.desc->get_catg_index()) ++j;
+				if (j != end && j->desc->get_catg_index() == cap.desc->get_catg_index()) {
+					j->amount += max_loaded_waren[i];
 				} else {
 					// not yet there
-					capacity.insert(j, ware);
+					capacity.insert(j, cap);
 				}
 			}
 		}
 
 		// show new info
 		freight_list_sorter_t::sort_freight(total_fracht, buf, (freight_list_sorter_t::sort_mode_t)freight_info_order, &capacity, "loaded");
-
-		// Convoy shipping: the convoys we carry are not ware_t and so cannot go through the
-		// freight sorter, but this list is where a player looks to see what a convoy is
-		// carrying - so append them here, one line each, with where they get off.
-		if(  !shipped_convois.empty()  ) {
-			buf.append("\n");
-			buf.printf( "%s\n", translator::translate("Convoys aboard:") );
-			FOR(vector_tpl<convoihandle_t>, const c, shipped_convois) {
-				if(  !c.is_bound()  ||  c->get_vehicle_count() == 0  ) {
-					continue;
-				}
-				const halthandle_t d = c->get_shipping_dest_halt();
-				// length is what it actually costs us, so show that rather than a vehicle count
-				buf.printf( " %s (%u) %s %s\n",
-					c->get_name(),
-					(unsigned)c->get_shipping_length(),
-					translator::translate(">"),
-					d.is_bound() ? d->get_name() : translator::translate("unknown") );
-			}
-		}
 	}
 }
 
@@ -4262,6 +4475,14 @@ void convoi_t::open_schedule_window( bool show )
 	// - a line update is pending
 	// - aboard a carrier (regardless of owner: this must not change the state on any client)
 	if(  state==SHIPPED  ) {
+		if (show) {
+			create_win( new news_img("Not allowed!\nThe convoi's schedule can\nnot be changed currently.\nTry again later!"), w_time_delete, magic_none );
+		}
+		return;
+	}
+	// - coupled to a parent: EDIT_SCHEDULE would make is_coupled() false while the parent still
+	//   pulls us, so depot commands would treat us as an independent convoy
+	if(  is_coupled()  ||  parent_convoi.is_bound()  ) {
 		if (show) {
 			create_win( new news_img("Not allowed!\nThe convoi's schedule can\nnot be changed currently.\nTry again later!"), w_time_delete, magic_none );
 		}
@@ -4481,6 +4702,14 @@ static void check_departure_conditions(convoihandle_t cnv, uint32 arrived_time, 
 bool can_depart(convoihandle_t cnv, halthandle_t halt, uint32 arrived_time, uint32 time_to_load, bool &coupling_cond, uint32 &go_on_ticks) {
 	convoihandle_t c = cnv;
 	coupling_cond = false;
+
+	// Only the most parent convoy judges the departure and books a departure slot.
+	// A child departs together with its parent. A slot the child booked while it was the parent
+	// is kept as the slot of the whole convoy, so go_on_ticks (the child's departure time) is not touched.
+	if(  cnv->get_most_parent_convoi()!=cnv  ) {
+		return false;
+	}
+
 	go_on_ticks = 0;
 	bool loading_cond = true;
 	bool coupling_done_cond = true;
@@ -4513,15 +4742,21 @@ bool can_depart(convoihandle_t cnv, halthandle_t halt, uint32 arrived_time, uint
 			cnv->set_arrived_time(arrived_time);
 			dbg->warning("can_depart", "%s: arrived time is not registered. replaced to %u", cnv->get_name(), arrived_time);
 		}
+		// Search from the first booking attempt, after all reservation conditions
+		// are satisfied (loading, departure allowance, coupling, or resuming service).
+		// Arrival-based slots may already be long past after waiting for any of these.
+		// Keep arrived_time for waiting limits, statistics and the booking identity;
+		// hat_gehalten() retains the booked slot instead of recalculating it each step.
+		const uint32 slot_search_time = world()->get_ticks();
 		// consider spacing
 		// subtract wait_lock (time_to_load) from spacing_shift
 		const sint64 spacing_shift = (sint64)current_entry.spacing_shift * world()->ticks_per_world_month / world()->get_settings().get_spacing_shift_divisor();
 		// NOTE: Treating spacing as int causes numerical error due to decimal amount.
 		// const sint32 spacing = world()->ticks_per_world_month / current_entry.spacing;
 		const uint64 delay_tolerance = (uint64)current_entry.delay_tolerance * world()->ticks_per_world_month / world()->get_settings().get_spacing_shift_divisor();
-		// slot = (arrived_time - delay_tolerance - spacing_shift) / spacing + 1
-		const sint64 calibrated_arrived_time = (sint64)arrived_time - (sint64)delay_tolerance - (sint64)spacing_shift + (sint64)time_to_load;
-		sint64 slot = calibrated_arrived_time * (sint64)current_entry.spacing / (sint64)world()->ticks_per_world_month + (sint64)(calibrated_arrived_time<0?0:1);
+		// slot = (slot_search_time - delay_tolerance - spacing_shift + time_to_load) / spacing + 1
+		const sint64 calibrated_search_time = (sint64)slot_search_time - (sint64)delay_tolerance - (sint64)spacing_shift + (sint64)time_to_load;
+		sint64 slot = calibrated_search_time * (sint64)current_entry.spacing / (sint64)world()->ticks_per_world_month + (sint64)(calibrated_search_time<0?0:1);
 		// go_on_ticks = slot * spacing + spacing_shift
 		go_on_ticks = slot * world()->ticks_per_world_month / current_entry.spacing + spacing_shift;
 		// book the departure slot.
@@ -4622,28 +4857,37 @@ uint32 convoi_t::calc_available_halt_length_in_vehicle_steps(koord3d front_vehic
 }
 
 
+// Returns true if index lies within the section [start, end] (inclusive, may wrap
+// around the end of the schedule).
+static bool section_contains(uint8 start, uint8 end, uint8 index) {
+	return (start<=end) ? (start<=index  &&  index<=end) : (index>=start  ||  index<=end);
+}
+
 // A sub routine of hat_gehalten()
 // Calculate the reachable halts from the current stop of the given convoy, considering the convoy state.
 // Results are stored in reachable_halts.
-void calc_reachable_halts(vector_tpl<haltestelle_t::reachable_halt_t>& reachable_halts, vector_tpl<haltestelle_t::reachable_halt_t>& temp_stop_halts, convoihandle_t cnv) {
+void calc_reachable_halts(vector_tpl<haltestelle_t::reachable_halt_t>& reachable_halts, vector_tpl<haltestelle_t::reachable_halt_t>& temp_stop_halts, convoihandle_t cnv, sint16 from_index = -1) {
 	reachable_halts.clear();
 	const schedule_t* schedule = cnv->get_schedule();
+	// The schedule entry to calculate from: the current stop unless given.
+	const uint8 from_stop = from_index>=0 ? (uint8)from_index : schedule->get_current_stop();
+	const schedule_entry_t& from_entry = schedule->at(from_stop);
 	const schedule_t* line_schedule = cnv->get_line().is_bound() ? cnv->get_line()->get_schedule() : schedule;
 	const player_t* owner = cnv->get_owner();
-	if (  cnv->get_no_load()  ||  schedule->get_current_entry().is_no_load()  ||  cnv->is_invalid_convoy()  ) {
+	if (  cnv->get_no_load()  ||  from_entry.is_no_load()  ||  cnv->is_invalid_convoy()  ) {
 		// Nothing is allowed to load here.
 		return;
 	}
-	const bool temporary_load = schedule->get_current_entry().is_temp_load();
+	const bool temporary_load = from_entry.is_temp_load();
 
-	const halthandle_t current_halt = haltestelle_t::get_stoppable_halt(schedule->get_current_entry().pos, owner, cnv->front()->get_waytype());
+	const halthandle_t current_halt = haltestelle_t::get_stoppable_halt(from_entry.pos, owner, cnv->front()->get_waytype());
 	const uint8 schedule_count = schedule->get_count();
 
 	// We use the line schedule instead of convoy's schedule to fetch the journey time.
 	// First, determine the valid schedule range in the line schedule.
 	sint16 first_depot_entry_offset = -1;
 	for(  uint8 i=1;  i<schedule_count;  i++  ) {
-		const uint8 wrap_i = (i + schedule->get_current_stop()) % schedule_count;
+		const uint8 wrap_i = (i + from_stop) % schedule_count;
 		grund_t *gr = world()->lookup(schedule->at(wrap_i).pos);
 		if(  gr  &&  gr->has_depot()  ) {
 			first_depot_entry_offset = i;
@@ -4656,10 +4900,10 @@ void calc_reachable_halts(vector_tpl<haltestelle_t::reachable_halt_t>& reachable
 	}
 	// The last reachable schedule entry is the last entry before the depot entry.
 	const sint16 last_reachable_line_schedule_index = first_depot_entry_offset==-1 ? -1 : 
-	line_schedule->get_corresponding_entry_index(schedule, (first_depot_entry_offset - 1 + schedule->get_current_stop()) % schedule_count);
+	line_schedule->get_corresponding_entry_index(schedule, (first_depot_entry_offset - 1 + from_stop) % schedule_count);
 
 	// The convoy's current stop index in the line schedule
-	const sint16 line_schedule_current_index = line_schedule->get_corresponding_entry_index(schedule, schedule->get_current_stop());
+	const sint16 line_schedule_current_index = line_schedule->get_corresponding_entry_index(schedule, from_stop);
 	if(  line_schedule_current_index < 0  ) {
 		dbg->error("calc_reachable_halts", "Could not find line_schedule_current_index.");
 		return; // The current stop is not found in the line schedule. Abort as an illegal case.
@@ -4687,6 +4931,15 @@ void calc_reachable_halts(vector_tpl<haltestelle_t::reachable_halt_t>& reachable
 		else if(  !plan_halt.is_bound()  ||  line_schedule->at(wrap_i).is_no_unload()  ) {
 			// not a halt or set no_unload. no_unload -> we cannot unload the cargo there.
 			continue;
+		}
+		{
+			// If this entry belongs to a demand-based skip section that currently has
+			// no demand, this convoy will not actually stop here this cycle, so cargo
+			// bound for it must not be treated as reachable/loadable right now.
+			const sint16 convoy_idx = schedule->get_corresponding_entry_index(line_schedule, wrap_i);
+			if(  convoy_idx>=0  &&  !cnv->chain_would_stop_at_entry((uint8)convoy_idx)  ) {
+				continue;
+			}
 		}
 		const grund_t* gr = world()->lookup(line_schedule->at(wrap_i).pos);
 		if(  gr  &&  gr->has_depot()  ) {
@@ -4724,9 +4977,105 @@ void calc_reachable_halts(vector_tpl<haltestelle_t::reachable_halt_t>& reachable
  *
  * minimum_loading is now stored in the object (not returned)
  */
+// Calculates, per goods category, the halts (next hops) this convoy loads cargo for at
+// the given halt. hat_gehalten() loads with this, and the skip section demand checks use
+// it too, so a section is entered only for cargo that would really be loaded.
+// The reachable halts are calculated from the schedule entry from_index (the current
+// stop if negative), which must be the entry of the given halt.
+void convoi_t::calc_loading_destination_halts(halthandle_t halt, inthashtable_tpl<uint16, vector_tpl<halthandle_t>>& destination_halts, sint16 from_index) const
+{
+	vector_tpl<haltestelle_t::reachable_halt_t> reachable_halts;
+	vector_tpl<haltestelle_t::reachable_halt_t> temp_stop_halts;
+	calc_reachable_halts(reachable_halts, temp_stop_halts, self, from_index);
+	halt->calc_destination_halt(destination_halts, reachable_halts, temp_stop_halts, goods_catg_index, self);
+	// Cargo is never loaded for the halt it is loaded at.
+	FOR(vector_tpl<uint16>, category_idx, goods_catg_index) {
+		if(  vector_tpl<halthandle_t>* dest_list = destination_halts.access(category_idx)  ) {
+			dest_list->remove(halt);
+		}
+	}
+
+	if(  schedule->is_single_freight_destination()  ) {
+		// Only with the schedule's single freight destination setting.
+		// Wagonload-style single-destination loading applies to freight only: a bus or
+		// train must remain free to carry passengers or mail bound for many different
+		// stops at once, exactly as before. Only categories other than passengers and
+		// mail are restricted to a single destination halt at a time. If this convoy
+		// already carries freight, restrict loading to the destination that freight is
+		// bound for (see get_committed_destination()). If it carries no freight yet,
+		// tentatively restrict to a single candidate destination: the nearest one that
+		// freight waiting here is bound for, or else the nearest reachable one. No
+		// separate "commit" step is needed, since get_committed_destination() will
+		// report this destination on its own once freight bound for it is aboard.
+		halthandle_t loading_target = get_committed_destination();
+		if(  !loading_target.is_bound()  ) {
+			halthandle_t nearest;
+			vector_tpl<halthandle_t> candidate;
+			FOR(vector_tpl<uint16>, category_idx, goods_catg_index) {
+				if(  category_idx==goods_manager_t::INDEX_PAS  ||  category_idx==goods_manager_t::INDEX_MAIL  ) {
+					continue;
+				}
+				FOR(vector_tpl<halthandle_t>, const& dest, destination_halts.get(category_idx)) {
+					if(  !nearest.is_bound()  ) {
+						nearest = dest;
+					}
+					candidate.clear();
+					candidate.append(dest);
+					if(  halt->has_goods_for_zwischenziel(category_idx, candidate)  ) {
+						loading_target = dest;
+						break;
+					}
+				}
+				if(  loading_target.is_bound()  ) {
+					break;
+				}
+			}
+			if(  !loading_target.is_bound()  ) {
+				loading_target = nearest;
+			}
+		}
+		if(  loading_target.is_bound()  ) {
+			FOR(vector_tpl<uint16>, category_idx, goods_catg_index) {
+				if(  category_idx==goods_manager_t::INDEX_PAS  ||  category_idx==goods_manager_t::INDEX_MAIL  ) {
+					continue;
+				}
+				vector_tpl<halthandle_t>* dest_list = destination_halts.access(category_idx);
+				if(  dest_list  ) {
+					const bool keep = dest_list->is_contained(loading_target);
+					dest_list->clear();
+					if(  keep  ) {
+						dest_list->append(loading_target);
+					}
+				}
+			}
+		}
+	}
+}
+
+
+// forget the decisions of the sections the current stop is no longer part of
+void convoi_t::forget_left_section_decisions() const
+{
+	for(  uint32 i=0;  i<section_decisions.get_count();  ) {
+		if(  section_contains(section_decisions[i].start, section_decisions[i].end, schedule->get_current_stop())  ) {
+			i++;
+		}
+		else {
+			section_decisions.remove_at(i);
+		}
+	}
+}
+
+
 void convoi_t::hat_gehalten(halthandle_t halt, uint32 halt_length_in_vehicle_steps)
 {
 	convoihandle_t c = self;
+
+	// Stopping here: forget the decisions of the skip sections this stop is not part of,
+	// so they are decided afresh (at the latest on departure from the stop before them,
+	// see lock_upcoming_section_decision()). The section this stop is in, if any, keeps
+	// its decision.
+	forget_left_section_decisions();
 
 	if(  get_coupling_convoi().is_bound() && !is_coupled()  ) {
 		uncouple_convoy_by_schedule_setting();
@@ -4805,15 +5154,12 @@ void convoi_t::hat_gehalten(halthandle_t halt, uint32 halt_length_in_vehicle_ste
 		loading_needed &= (schedule->get_current_entry().waiting_time_shift > 0  &&  welt->get_ticks() - arrived_time >= welt->ticks_per_world_month / schedule->get_current_entry().waiting_time_shift);
 	}
 
-	vector_tpl<haltestelle_t::reachable_halt_t> reachable_halts;
-	vector_tpl<haltestelle_t::reachable_halt_t> temp_stop_halts;
-	calc_reachable_halts(reachable_halts, temp_stop_halts, self);
-	inthashtable_tpl<uint8, vector_tpl<halthandle_t>> destination_halts;
-	halt->calc_destination_halt(destination_halts, reachable_halts, temp_stop_halts, goods_catg_index, self);
+	inthashtable_tpl<uint16, vector_tpl<halthandle_t>> destination_halts;
+	calc_loading_destination_halts(halt, destination_halts);
 
 	// fetch fresh cargos.
 	if(  loading_needed  ) {
-		FOR(minivec_tpl<uint8>, category_idx, goods_catg_index) {
+		FOR(vector_tpl<uint16>, category_idx, goods_catg_index) {
 			vector_tpl<haltestelle_t::loadable_fresh_goods_t> loadable_fresh_goods;
 			halt->fetch_loadable_fresh_goods(loadable_fresh_goods, category_idx, destination_halts.get(category_idx));
 			FOR(vector_tpl<haltestelle_t::loadable_fresh_goods_t>, &goods, loadable_fresh_goods) {
@@ -4994,10 +5340,10 @@ void convoi_t::hat_gehalten(halthandle_t halt, uint32 halt_length_in_vehicle_ste
 	// Convoy shipping. Run before loading so that a convoy put ashore here is on the map for
 	// the rest of this stop, and so that a convoy taken aboard has already finished loading
 	// its own goods (it went through hat_gehalten() itself earlier in this halt's queue).
+	if(  is_carrying_convoys()  ||  has_shipping_capacity()  ) {
+		handle_shipping_at_halt( halt );
+	}
 	if(  !is_coupled()  ) {
-		if(  is_carrying_convoys()  ||  has_shipping_capacity()  ) {
-			handle_shipping_at_halt( halt );
-		}
 		// Register as waiting only once loading, coupling and departure allowance are done,
 		// as for a normal departure. Once registered, keep calling it so the "no carrier
 		// came" report still fires even if the conditions no longer hold.
@@ -5030,11 +5376,44 @@ void convoi_t::hat_gehalten(halthandle_t halt, uint32 halt_length_in_vehicle_ste
 		}
 	}
 
-	if(  scheduled_departure_time==0  &&  state!=SUSPENSION_LOADING  ) {
-		bool need_coupling_at_this_stop = false;
-		// departure judgement is done in a helper function.
-		departure_cond = can_depart(self, halt, arrived_time,
-			 time, need_coupling_at_this_stop, scheduled_departure_time) && !is_coupling_in_progress;
+	// A coupled child departs with its parent, and the parent's can_depart() already checks
+	// the conditions of all children. So only the most parent convoy judges the departure.
+	if(  !is_coupled()  &&  scheduled_departure_time==0  &&  state!=SUSPENSION_LOADING  ) {
+		// The waiting convoy may have booked a slot before a try-coupling convoy coupled and became
+		// the new parent. Find the child (holder) which still holds the slot at this halt.
+		convoihandle_t holder;
+		for(  convoihandle_t cc = coupling_convoi;  cc.is_bound();  cc = cc->get_coupling_convoi()  ) {
+			if(  cc->get_departure_time()>0  &&  halt->is_departure_booked_by(cc->get_departure_time(), self)  ) {
+				holder = cc;
+				break;
+			}
+		}
+		// The parent books its own slot only when it waits for the departure time and its slot group differs.
+		// Otherwise the train rides on the holder's slot.
+		const bool own_slot = holder.is_bound()  &&  schedule->get_current_entry().get_wait_for_time()  &&  !haltestelle_t::is_same_departure_slot_group(self, holder);
+
+		if(  holder.is_bound()  &&  !own_slot  ) {
+			// ride on the holder's slot.
+			scheduled_departure_time = holder->get_departure_time();
+		}
+		else {
+			bool need_coupling_at_this_stop = false;
+			// departure judgement is done in a helper function.
+			departure_cond = can_depart(self, halt, arrived_time,
+				 time, need_coupling_at_this_stop, scheduled_departure_time) && !is_coupling_in_progress;
+			if(  own_slot  ) {
+				if(  scheduled_departure_time>0  ) {
+					// The parent got its own slot. Only now the holder gives its slot back,
+					// so that the train always holds one slot.
+					holder->release_departure_slot(halt);
+				}
+				else if(  !is_first_ticks_bigger(holder->get_departure_time(), welt->get_ticks())  ) {
+					// The parent could not get its own slot until the holder's departure time.
+					// The holder's slot takes priority. The parent retries every step until then.
+					scheduled_departure_time = holder->get_departure_time();
+				}
+			}
+		}
 
 		if(  scheduled_departure_time>0  ){
 			// The convoy should depart in the next or later step
@@ -5044,6 +5423,10 @@ void convoi_t::hat_gehalten(halthandle_t halt, uint32 halt_length_in_vehicle_ste
 	}
 
 	if(  state==SUSPENSION_LOADING  ) {
+		departure_cond = false;
+	}
+	if(  !is_coupled()  &&  is_waiting_for_disembark( halt )  ) {
+		// a convoy aboard still has to get off here and waits for room on its tile
 		departure_cond = false;
 	}
 
@@ -5059,6 +5442,11 @@ void convoi_t::hat_gehalten(halthandle_t halt, uint32 halt_length_in_vehicle_ste
 
 		// Advance schedule
 		if(  !is_coupled()  ) {
+			// Fix the go/no-go decision of a skip section entered next, for this convoy and
+			// every coupled convoy, while still loading at the stop before it.
+			for(  convoihandle_t lc = self;  lc.is_bound();  lc = lc->get_coupling_convoi()  ) {
+				lc->lock_upcoming_section_decision();
+			}
 			push_goods_waiting_time_if_needed();
 			push_convoy_stopping_time();
 			schedule->advance();
@@ -5440,11 +5828,28 @@ void convoi_t::self_destruct()
 	line_update_pending = linehandle_t(); // does not bother to add it to a new line anyway ...
 	// convois in depot are not contained in the map array!
 	if(state==INITIAL) {
+		// a depot convoy has no parent on the map, unless a coupling was broken; then the
+		// parent must not keep a link to a convoy that is gone
+		if(  parent_convoi.is_bound()  ) {
+			dbg->error( "convoi_t::self_destruct()", "%s is in a depot, but pulled by %s => uncoupled", get_name(), parent_convoi->get_name() );
+			cut_from_parent_convoi();
+		}
 		destroy();
 		return;
 	}
 	else if(  is_coupled()  ) {
 		parent_convoi->uncouple_convoi();
+	}
+	else if(  is_shipped()  &&  parent_convoi.is_bound()  ) {
+		// Aboard a carrier a child is SHIPPED rather than COUPLED, so the branch above misses
+		// it and the parent would keep a link to a convoy that is about to vanish. Cut the link
+		// by hand: uncouple_convoi() would recalculate routes and electrification for convoys
+		// that stand on no tile, and would set us to ROUTING_1. Our own children are left
+		// SHIPPED with neither parent nor carrier once we are gone, which step() already
+		// repairs by sending them to a depot.
+		parent_convoi->coupling_convoi = convoihandle_t();
+		parent_convoi->back()->set_last( true );
+		parent_convoi = convoihandle_t();
 	}
 	state = SELF_DESTRUCT;
 	wait_lock = 0;
@@ -5479,7 +5884,17 @@ void convoi_t::destroy()
 	if(  state == INITIAL  ) {
 		// in depot => not on map
 		for(  uint8 i = anz_vehikel;  i-- != 0;  ) {
-			fahr[i]->set_flag( obj_t::not_on_map );
+			// ... unless a broken coupling put the car on a tile anyway (a parent on the map
+			// pulled this depot convoy). Deleting such a car without leave_tile() leaves a
+			// dangling object on the tile => crash (pure virtual call) on the next step/redraw.
+			grund_t *gr = welt->lookup( fahr[i]->get_pos() );
+			if(  gr  &&  gr->obj_ist_da( fahr[i] )  ) {
+				dbg->error( "convoi_t::destroy()", "car %i of %s is in a depot, but on the tile %s => removed from there", i, get_name(), fahr[i]->get_pos().get_str() );
+				fahr[i]->clear_flag( obj_t::not_on_map );
+			}
+			else {
+				fahr[i]->set_flag( obj_t::not_on_map );
+			}
 		}
 	}
 	state = SELF_DESTRUCT;
@@ -6333,8 +6748,12 @@ const char* convoi_t::send_to_depot(bool local)
 	if(  is_shipped()  ) {
 		return "Not allowed while the convoy is aboard another convoy.";
 	}
+	// a coupled child cannot go to a depot alone (its parent pulls it)
+	if(  is_coupled()  ||  parent_convoi.is_bound()  ) {
+		return "Convoi is not front convoy.\n";
+	}
 	vehicle_t *v = front();
-	// if we are already at depot (e.g. start but wait for clearance), we go back there. 
+	// if we are already at depot (e.g. start but wait for clearance), we go back there.
 	if(  grund_t *gr=welt->lookup(front()->get_pos())  ) {
 		depot_t *dep=gr->get_depot();
 		// check the owner
@@ -6425,7 +6844,8 @@ const char* convoi_t::send_to_depot_immediately(bool local)
 		return txt;
 	}
 	// If this convoy is not leading, false.
-	if(  is_coupled()  ) {
+	// (parent_convoi too: a child in EDIT_SCHEDULE etc. is not is_coupled(), but still pulled)
+	if(  is_coupled()  ||  parent_convoi.is_bound()  ) {
 		dbg->message("convoi_t::send_to_depot_immediately()","%s is not front convoy.", get_name());
 		txt = "%s is not front convoy.\n", get_name();
 		return txt;
@@ -6534,6 +6954,13 @@ const char* convoi_t::send_to_specific_depot(koord3d depot_pos, bool immediate, 
 {
 	if(  is_shipped()  ) {
 		return "Not allowed while the convoy is aboard another convoy.";
+	}
+	// A coupled child cannot go to a depot alone. Checking is_coupled() alone is not enough:
+	// a child that was put into EDIT_SCHEDULE while coupled was teleported into the depot by
+	// itself, while its parent kept pulling its cars on the map.
+	// (depot_picker sends 'Y' to every convoy of a line, children included.)
+	if(  state != INITIAL  &&  (is_coupled()  ||  parent_convoi.is_bound())  ) {
+		return "Convoi is not front convoy.\n";
 	}
 	// Validate the target depot
 	grund_t *gr = welt->lookup(depot_pos);
@@ -6679,22 +7106,49 @@ bool convoi_t::calc_lane_affinity(uint8 lane_affinity_sign)
 	return false;
 }
 
-// check next stops user.
-// to check convoy can go next stop or not
-// true->go to next stop, false->go to next-next stop
-bool convoi_t::is_users_at_next_stop() const{
-	if(  is_waypoint(get_schedule()->get_current_entry())  ) {
-		// convoy must go to the waypoint->true!
+// See simconvoi.h for the rationale: the destination this convoy is committed to is
+// always derived from the cargo it already carries, never stored separately. Only
+// freight commits a convoy this way; passengers and mail are deliberately ignored, so a
+// bus or train stays free to carry riders bound for many different stops at once.
+halthandle_t convoi_t::get_committed_destination() const {
+	for(  uint32 i = 0;  i != anz_vehikel;  ++i  ) {
+		FOR(slist_tpl<ware_t>, const& ware, fahr[i]->get_cargo()) {
+			if(  ware.is_passenger()  ||  ware.is_mail()  ) {
+				continue;
+			}
+			if(  ware.get_zwischenziel().is_bound()  ) {
+				return ware.get_zwischenziel();
+			}
+		}
+	}
+	return halthandle_t();
+}
+
+// Returns true if this convoy has its own reason to stop at the given schedule entry:
+// cargo already aboard bound for its halt, loadable fresh cargo waiting there that this
+// convoy could pick up, or a convoy-shipping reason (see below). Does not consider
+// whether the entry belongs to a demand-based skip section; see section_has_demand()
+// and would_stop_at_entry() for that.
+bool convoi_t::has_own_demand_at_entry(uint8 index) const {
+	const schedule_entry_t& entry = schedule->at(index);
+	// Convoy shipping needs a physical stop here regardless of ware-based demand: this
+	// convoy may itself be waiting to be shipped from here (is_start_shipped), or it may
+	// be a potential carrier that must check every stop for a waiting convoy to take
+	// aboard, or put ashore one it is already carrying (is_carrying_convoys() /
+	// has_shipping_capacity()). Predicting whether a matching convoy is actually there
+	// right now would duplicate handle_shipping_at_halt()'s own eligibility checks, so
+	// this simply always counts as demand instead, exempting such stops (and any
+	// section they belong to) from being skipped.
+	if(  entry.is_start_shipped()  ||  is_carrying_convoys()  ||  has_shipping_capacity()  ) {
 		return true;
 	}
-	if(  !get_schedule()->get_current_entry().is_no_go_no_users()  ) {
-		// we do not need check
-		return true;
+	halthandle_t halt = haltestelle_t::get_stoppable_halt(entry.pos, owner, front()->get_waytype());
+	if(  !halt.is_bound()  ) {
+		// not a halt at all (e.g. a waypoint inside a section): no demand of its own.
+		return false;
 	}
-	// users on this convoy?
-	halthandle_t halt = haltestelle_t::get_stoppable_halt(get_schedule()->get_current_entry().pos,owner,front()->get_waytype());
 	int fracht_menge = 0;
-	if(  !get_schedule()->get_current_entry().is_no_unload()  ) {
+	if(  !entry.is_no_unload()  ) {
 		for(  uint32 i = 0;  i != anz_vehikel;  ++i  ) {
 			const vehicle_t* v = fahr[i];
 			// then add the actual load
@@ -6707,31 +7161,256 @@ bool convoi_t::is_users_at_next_stop() const{
 			fracht_menge += v->get_total_cargo();
 		}
 	}
-	if(  (get_schedule()->get_current_entry().is_unload_all() || get_unload_all()) && (fracht_menge>0)  ) {
+	if(  (entry.is_unload_all() || get_unload_all()) && (fracht_menge>0)  ) {
 		// we need to unload all goods at the next stop!
 		return true;
 	}
-	if(  !get_schedule()->get_current_entry().is_no_load()  ) {
-		vector_tpl<haltestelle_t::reachable_halt_t> reachable_halts;
-		vector_tpl<haltestelle_t::reachable_halt_t> temp_stop_halts;
-		calc_reachable_halts(reachable_halts, temp_stop_halts, self);
-		inthashtable_tpl<uint8, vector_tpl<halthandle_t>> destination_halts;
-		halt->calc_destination_halt(destination_halts, reachable_halts, temp_stop_halts, goods_catg_index, self);
-
-		// fetch fresh cargos.
-		FOR(minivec_tpl<uint8>, category_idx, goods_catg_index) {
-			vector_tpl<haltestelle_t::loadable_fresh_goods_t> loadable_fresh_goods;
-			halt->fetch_loadable_fresh_goods(loadable_fresh_goods, category_idx, destination_halts.get(category_idx));
-			FOR(vector_tpl<haltestelle_t::loadable_fresh_goods_t>, &goods, loadable_fresh_goods) {
-				if(  goods.amount>0  ) {
-					// this goods will use this convoy!
-					return true;
-				}
+	if(  !entry.is_no_load()  ) {
+		// Any cargo waiting there that this convoy would load. Do not use
+		// fetch_loadable_fresh_goods() here: it only sees fresh cargo and clears the
+		// fresh flag, which would hide the cargo from later checks and from the
+		// waiting time statistics taken when a convoy actually loads it.
+		// Calculated from this entry, as the convoy would when loading there.
+		inthashtable_tpl<uint16, vector_tpl<halthandle_t>> destination_halts;
+		calc_loading_destination_halts(halt, destination_halts, index);
+		FOR(vector_tpl<uint16>, category_idx, goods_catg_index) {
+			if(  halt->has_goods_for_zwischenziel(category_idx, destination_halts.get(category_idx))  ) {
+				// this goods will use this convoy!
+				return true;
 			}
 		}
 	}
-	// there are no users!
 	return false;
+}
+
+// Returns true if this convoy is loading at the last real stop before the section
+// [start, end] and would load cargo there whose next hop is a halt inside the section.
+// That cargo can only be loaded if the convoy stops in the section, so it counts as
+// demand for the section; otherwise calc_reachable_halts() would leave the section's
+// halts out at that stop and the cargo would never be loaded.
+// Only checked while the convoy is loading there: once it has left, cargo it did not
+// load cannot be loaded any more, so it must not keep the section alive.
+bool convoi_t::has_demand_at_halt_before_section(uint8 start, uint8 end) const {
+	if(  get_no_load()  ||  !is_loading()  ) {
+		return false;
+	}
+	const uint8 count = schedule->get_count();
+	const waytype_t wt = front()->get_waytype();
+	sint16 prev_idx = -1;
+	for(  uint8 steps=1;  steps<count;  steps++  ) {
+		const uint8 idx = (start+count-steps)%count;
+		if(  idx==end  ) {
+			// wrapped around into the section itself: no stop outside it.
+			return false;
+		}
+		if(  !is_waypoint(schedule->at(idx))  ) {
+			prev_idx = idx;
+			break;
+		}
+	}
+	if(  prev_idx<0  ||  prev_idx!=schedule->get_current_stop()  ||  schedule->at(prev_idx).is_no_load()  ) {
+		return false;
+	}
+	const halthandle_t prev_halt = haltestelle_t::get_stoppable_halt(schedule->at(prev_idx).pos, owner, wt);
+	if(  !prev_halt.is_bound()  ) {
+		return false;
+	}
+
+	vector_tpl<halthandle_t> section_halts;
+	uint8 idx = start;
+	for(  uint8 steps=0;  steps<count;  steps++  ) {
+		const schedule_entry_t& e = schedule->at(idx);
+		if(  !is_waypoint(e)  &&  !e.is_no_unload()  ) {
+			const halthandle_t h = haltestelle_t::get_stoppable_halt(e.pos, owner, wt);
+			if(  h.is_bound()  &&  h!=prev_halt  ) {
+				section_halts.append_unique(h);
+			}
+		}
+		if(  idx==end  ) {
+			break;
+		}
+		idx = (idx+1)%count;
+	}
+	if(  section_halts.empty()  ) {
+		return false;
+	}
+
+	// Called while this section is being evaluated, so calc_reachable_halts() treats
+	// the section's entries as stops (see would_stop_at_entry()): the result is what
+	// the convoy would load here if it stops in the section.
+	inthashtable_tpl<uint16, vector_tpl<halthandle_t>> destination_halts;
+	calc_loading_destination_halts(prev_halt, destination_halts);
+	FOR(vector_tpl<uint16>, category_idx, goods_catg_index) {
+		vector_tpl<halthandle_t> loadable_section_halts;
+		FOR(vector_tpl<halthandle_t>, const& h, destination_halts.get(category_idx)) {
+			if(  section_halts.is_contained(h)  ) {
+				loadable_section_halts.append(h);
+			}
+		}
+		if(  prev_halt->has_goods_for_zwischenziel(category_idx, loadable_section_halts)  ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Returns true if any entry in [start, end] (inclusive, may wrap around the end of the
+// schedule) has demand for this convoy. Bounded to at most get_count() checks, so a
+// misconfigured section (e.g. start==end without ever meeting again) cannot loop forever.
+bool convoi_t::section_has_demand(uint8 start, uint8 end) const {
+	const uint8 count = schedule->get_count();
+	if(  count==0  ) {
+		return false;
+	}
+	uint8 idx = start;
+	for(  uint8 steps=0;  steps<count;  steps++  ) {
+		if(  has_own_demand_at_entry(idx)  ) {
+			return true;
+		}
+		if(  idx==end  ) {
+			break;
+		}
+		idx = (idx+1)%count;
+	}
+	return has_demand_at_halt_before_section(start, end);
+}
+
+// Returns true if this convoy itself wants to stop at the given entry of its own
+// schedule. Once the convoy's current stop lies in the section, its decision is locked.
+bool convoi_t::would_stop_at_entry(uint8 index) const {
+	// Entries between a section's START and END carry no flag themselves, so resolve
+	// the enclosing section for every entry rather than testing the entry's flags.
+	uint8 start, end;
+	if(  !schedule->get_no_go_no_users_section(index, start, end)  ) {
+		// Not part of any section: always stop.
+		return true;
+	}
+	return decide_section(start, end, section_contains(start, end, schedule->get_current_stop()));
+}
+
+bool convoi_t::decide_section(uint8 start, uint8 end, bool lock) const {
+	const sint32 step = welt->get_steps();
+	FOR(vector_tpl<section_decision_t>, &d, section_decisions) {
+		if(  d.start==start  &&  d.end==end  ) {
+			if(  d.locked  ) {
+				return d.demand;
+			}
+			if(  d.step==step  ) {
+				d.locked = lock;
+				return d.demand;
+			}
+			break;
+		}
+	}
+	if(  section_evaluating  ) {
+		// Re-entered while a section is being evaluated: section_has_demand() ->
+		// has_own_demand_at_entry() -> calc_reachable_halts() asks about entries of
+		// this or another section again. Assume we stop, which is what the loading
+		// calculation needs (cargo for the section is loadable if we go there), rather
+		// than recursing until the stack overflows.
+		return true;
+	}
+	section_evaluating = true;
+	const bool demand = section_has_demand(start, end);
+	section_evaluating = false;
+	FOR(vector_tpl<section_decision_t>, &d, section_decisions) {
+		if(  d.start==start  &&  d.end==end  ) {
+			d.demand = demand;
+			d.locked = lock;
+			d.step = step;
+			return demand;
+		}
+	}
+	section_decisions.append(section_decision_t(start, end, demand, lock, step));
+	return demand;
+}
+
+void convoi_t::lock_upcoming_section_decision() const {
+	const uint8 count = schedule->get_count();
+	for(  uint16 k=1;  k<count;  k++  ) {
+		const uint8 idx = (schedule->get_current_stop()+k)%count;
+		if(  is_waypoint(schedule->at(idx))  ) {
+			continue;
+		}
+		uint8 start, end;
+		if(  schedule->get_no_go_no_users_section(idx, start, end)  ) {
+			// A provisional decision of this step was taken before this step's loading.
+			// Decide afresh with the cargo now aboard: e.g. freight loaded here may
+			// commit the convoy to a destination, so freight in the section bound
+			// elsewhere can no longer be loaded there.
+			for(  uint32 i=0;  i<section_decisions.get_count();  i++  ) {
+				if(  section_decisions[i].start==start  &&  section_decisions[i].end==end  ) {
+					if(  section_decisions[i].locked  ) {
+						return;
+					}
+					section_decisions.remove_at(i);
+					break;
+				}
+			}
+			decide_section(start, end, true);
+		}
+		return;
+	}
+}
+
+bool convoi_t::chain_wants_stop_at_offset(uint16 offset) const {
+	for(  convoihandle_t c = get_most_parent_convoi();  c.is_bound();  c = c->get_coupling_convoi()  ) {
+		const schedule_t* s = c->get_schedule();
+		if(  !s  ||  s->empty()  ||  c->get_vehicle_count()==0  ) {
+			continue;
+		}
+		const uint8 idx = (s->get_current_stop()+offset)%s->get_count();
+		if(  c->is_waypoint(s->at(idx))  ||  c->would_stop_at_entry(idx)  ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool convoi_t::chain_would_stop_at_entry(uint8 index) const {
+	const uint8 count = schedule->get_count();
+	const uint16 offset = (index+count-schedule->get_current_stop())%count;
+	return chain_wants_stop_at_offset(offset);
+}
+
+// Returns the real stop entry after the entry `from_offset` entries ahead, skipping
+// entries the coupled convoy chain will not stop at. Mirrors schedule_t::
+// get_next_entry()'s handling of the dummy last entry of a schedule with a valid
+// next_line. Bounded to at most get_count() steps.
+schedule_entry_t convoi_t::get_real_stop_entry_after_offset(uint16 from_offset) const {
+	const uint8 count = schedule->get_count();
+	if(  count==0  ) {
+		return schedule->get_current_entry();
+	}
+	const uint8 cur = schedule->get_current_stop();
+	for(  uint16 k=from_offset+1;  k<=from_offset+count;  k++  ) {
+		if(  schedule->is_next_line_valid()  &&  (cur+k-1)%count==count-1  ) {
+			// From the dummy last entry, jump straight into the target line's own
+			// second entry, exactly as schedule_t::get_next_entry() does.
+			return schedule->get_next_line()->get_schedule()->at(1);
+		}
+		if(  chain_wants_stop_at_offset(k)  ) {
+			return schedule->at((cur+k)%count);
+		}
+	}
+	// Every entry would be skipped (misconfigured): fall back to the raw next entry
+	// rather than reporting a section that will never actually be entered.
+	return schedule->at((cur+from_offset+1)%count);
+}
+
+schedule_entry_t convoi_t::get_next_real_stop_entry() const {
+	return get_real_stop_entry_after_offset(0);
+}
+
+// check next stops user.
+// to check convoy can go next stop or not
+// true->go to next stop, false->go to next-next stop
+bool convoi_t::is_users_at_next_stop() const{
+	if(  is_waypoint(get_schedule()->get_current_entry())  ) {
+		// convoy must go to the waypoint->true!
+		return true;
+	}
+	return would_stop_at_entry(get_schedule()->get_current_stop());
 }
 
 void convoi_t::refresh(sint8 prev_tiles_overtaking, sint8 current_tiles_overtaking) {
@@ -6964,9 +7643,11 @@ bool convoi_t::can_continue_coupling() const {
 		// this convoy is not coupling with others!
 		return false;
 	}
-	// Do the next entries have same position?
-	const schedule_entry_t t = schedule->get_next_entry();
-	const schedule_entry_t c = coupling_convoi->get_schedule()->get_next_entry();
+	// Do the next entries have same position? Use the real-stop lookahead (not the raw
+	// schedule_t::get_next_entry()) so a demand-based skip section that this convoy
+	// will actually pass through does not desynchronize the rendezvous point.
+	const schedule_entry_t t = get_next_real_stop_entry();
+	const schedule_entry_t c = coupling_convoi->get_next_real_stop_entry();
 	if(  t.pos!=c.pos  ) {
 		return false;
 	}
@@ -6980,26 +7661,51 @@ bool convoi_t::can_start_coupling(convoi_t* parent) const {
 	* 3) current schedule entry has appropriate coupling_point for both convoys.
 	* 4) check the coupled couvoi has a free coupler. if both front and back sides are already coupled, false.
 	*/
-	// Since current schedule entry of this convoy can be waypoint, we proceed to a genuine stop point.
-	sint16 t_idx = schedule->get_current_stop();
+	// Since current schedule entry of this convoy can be a waypoint, or can belong to a
+	// demand-based skip section with no demand, we proceed to a genuine stop point that
+	// this convoy (with the convoys already coupled to it) would actually stop at.
+	const uint8 count = schedule->get_count();
+	const uint8 cur = schedule->get_current_stop();
+	uint16 t_offset = 0;
 	bool stop_found = false;
-	do {
-		if(  !is_waypoint(schedule->at(t_idx))  ) {
+	for(  ;  t_offset<count;  t_offset++  ) {
+		if(  !is_waypoint(schedule->at((cur+t_offset)%count))  &&  chain_wants_stop_at_offset(t_offset)  ) {
 			stop_found = true;
 			break;
 		}
-		t_idx = (t_idx+1)%schedule->get_count();
-	} while(  t_idx!=schedule->get_current_stop()  );
+	}
 	if(  !stop_found  ) {
-		// all schedule entries are waypoint.
+		// all schedule entries are waypoint, or would all be skipped.
 		return false;
 	}
+	const uint8 t_idx = (cur+t_offset)%count;
 	// if the entry is dummy entry for jump to other line schedule, we check not this schedule's entries but the next_line schedule's entries.
-	const bool is_at_dummy_entry = schedule->is_next_line_valid()&&t_idx==schedule->get_count()-1;
+	const bool is_at_dummy_entry = schedule->is_next_line_valid()&&t_idx==count-1;
 	const schedule_entry_t t_c = is_at_dummy_entry?schedule->get_next_line()->get_schedule()->at(0):schedule->at(t_idx);
-	const schedule_entry_t t_n = is_at_dummy_entry?schedule->get_next_line()->get_schedule()->at(1):schedule->at((t_idx+1)%schedule->get_count());
 	const schedule_entry_t p_c = parent->get_schedule()->get_current_entry();
-	const schedule_entry_t p_n = parent->get_schedule()->get_next_entry();
+	schedule_entry_t t_n = is_at_dummy_entry?schedule->get_next_line()->get_schedule()->at(1):get_real_stop_entry_after_offset(t_offset);
+	schedule_entry_t p_n = parent->get_next_real_stop_entry();
+	if(  !is_at_dummy_entry  ) {
+		// Once coupled, the two chains stop wherever either of them wants to (see
+		// chain_wants_stop_at_offset()), and their skip sections may differ. So the next
+		// stop of the coupled chain is the first entry where either chain stops.
+		const schedule_t* p_schedule = parent->get_schedule();
+		const uint8 p_count = p_schedule->get_count();
+		const uint8 p_cur = p_schedule->get_current_stop();
+		for(  uint16 k=1;  k<=max(count, p_count);  k++  ) {
+			const bool t_dummy = schedule->is_next_line_valid()  &&  (t_idx+k-1)%count==count-1;
+			const bool p_dummy = p_schedule->is_next_line_valid()  &&  (p_cur+k-1)%p_count==p_count-1;
+			if(  t_dummy  ||  p_dummy  ) {
+				// a line change: keep the per chain results computed above.
+				break;
+			}
+			if(  chain_wants_stop_at_offset(t_offset+k)  ||  parent->chain_wants_stop_at_offset(k)  ) {
+				t_n = schedule->at((t_idx+k)%count);
+				p_n = p_schedule->at((p_cur+k)%p_count);
+				break;
+			}
+		}
+	}
 
 	if(  !p_c.is_wait_for_coupling()  ||  !t_c.is_try_coupling()  ) {
 		// rejected by coupling_point condition.
@@ -7363,9 +8069,63 @@ convoihandle_t convoi_t::find_most_child_convoi() const
 }
 
 
+void convoi_t::release_departure_slot(halthandle_t halt) {
+	if(  scheduled_departure_time==0  ) {
+		return;
+	}
+	if(  !halt.is_bound()  &&  anz_vehikel>0  ) {
+		// While loading, find the halt from the schedule entry, not from the front vehicle position:
+		// when the platform is shorter than the convoy, the front vehicle may stand on a non-platform tile.
+		if(  is_loading()  &&  schedule  &&  !schedule->empty()  ) {
+			halt = haltestelle_t::get_stoppable_halt(schedule->get_current_entry().pos, get_owner(), front()->get_waytype());
+		}
+		// Otherwise (e.g. the schedule was already changed), find the halt from the vehicles.
+		// Not only the front vehicle: some vehicle stands on the platform even when it is short.
+		for(  uint8 i=0;  i<anz_vehikel  &&  !halt.is_bound();  i++  ) {
+			halt = haltestelle_t::get_stoppable_halt(fahr[i]->get_pos(), get_owner(), fahr[i]->get_waytype());
+		}
+	}
+	if(  halt.is_bound()  ) {
+		halt->erase_departure(scheduled_departure_time, self);
+	}
+	scheduled_departure_time = 0;
+}
+
+
+bool convoi_t::is_staying_at(halthandle_t halt) const {
+	const convoihandle_t parent = get_most_parent_convoi();
+	if(  !halt.is_bound()  ||  !parent.is_bound()  ||  parent->get_vehicle_count()==0  ) {
+		return false;
+	}
+	if(  parent->is_loading()  ) {
+		const schedule_t *s = parent->get_schedule();
+		return  s  &&  !s->empty()  &&  haltestelle_t::get_stoppable_halt(s->get_current_entry().pos, parent->get_owner(), parent->front()->get_waytype())==halt;
+	}
+	if(  parent->get_state()==EDIT_SCHEDULE  ) {
+		// The schedule may be under edit, so its entry is not reliable. Find from the vehicles of the whole convoy.
+		// Not only the front vehicle: some vehicle stands on the platform even when it is short.
+		for(  convoihandle_t c = parent;  c.is_bound();  c = c->get_coupling_convoi()  ) {
+			for(  uint8 i=0;  i<c->get_vehicle_count();  i++  ) {
+				const vehicle_t *v = c->get_vehikel(i);
+				if(  haltestelle_t::get_stoppable_halt(v->get_pos(), c->get_owner(), v->get_waytype())==halt  ) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+
 void convoi_t::next_stop_button_pressed() {
 	if(  self->is_coupled() || self->is_shipped()  ) {
 		return;
+	}
+	// The halt where the whole convoy is loading. Find it from the parent's schedule entry, not from
+	// each convoy's front vehicle: a child, or the parent at a short platform, may stand on a non-platform tile.
+	halthandle_t loading_halt;
+	if(  is_loading()  &&  schedule  &&  !schedule->empty()  &&  anz_vehikel>0  ) {
+		loading_halt = haltestelle_t::get_stoppable_halt(schedule->get_current_entry().pos, get_owner(), front()->get_waytype());
 	}
 	convoihandle_t c = self;
 	while( c.is_bound() ) {
@@ -7379,10 +8139,15 @@ void convoi_t::next_stop_button_pressed() {
 			c->push_convoy_stopping_time();
 			c->set_coupling_done(false);
 			c->set_waiting_for_departure_allowance_by_other_convoy(false);
-			c->reset_departure_time();
+			c->set_waiting_for_departure_make_another_convoy_depart(false);
+			// the convoy does not depart in the booked slot. give it back to the halt.
+			c->release_departure_slot(loading_halt);
 		}
 		c->change_line_to_next_if_needed();
 		c->schedule->advance();
+		// Moved on: a section left behind is decided afresh next time, and a section
+		// entered now is decided for this pass.
+		c->forget_left_section_decisions();
 		dbg->message("convoi_t::next_stop_button_pressed()","the next stop is %i",schedule->get_current_entry());
 		// c->set_schedule() is change convoy status to "EDIT_SCHEDULE".
 		// So, if the convoy is leading, it can recalculate the schedule by calling this function.
@@ -7675,13 +8440,23 @@ bool convoi_t::can_ship(convoihandle_t c) const
 	if(  !c.is_bound()  ||  c == self  ||  c->get_vehicle_count() == 0  ||  anz_vehikel == 0  ) {
 		return false;
 	}
-	// only a convoy that is itself on the map and leads its own chain may carry
-	if(  is_coupled()  ||  is_shipped()  ||  in_depot()  ||  state == SELF_DESTRUCT  ) {
+	// only a convoy that is itself on the map may carry - a coupled child may, since its
+	// schedule advances with the chain and it keeps its passengers if it uncouples
+	if(  is_shipped()  ||  in_depot()  ||  state == SELF_DESTRUCT  ) {
 		return false;
 	}
 	// the candidate must lead its own chain and not already be aboard something
 	if(  c->is_coupled()  ||  c->is_shipped()  ||  c->get_carrier_convoi().is_bound()  ) {
 		return false;
+	}
+	// The whole chain of the candidate boards, so check every member of it: a coupled carrier
+	// must never take its own chain's head aboard (it would carry itself and nothing would
+	// drive it any more), and a chain that is carrying convoys itself must not be carried -
+	// nested shipping is not supported by the weight, image or rescue paths.
+	for(  convoihandle_t k = c;  k.is_bound();  k = k->get_coupling_convoi()  ) {
+		if(  k == self  ||  k->is_carrying_convoys()  ) {
+			return false;
+		}
 	}
 	if(  c->in_depot()  ||  c->get_state() == SELF_DESTRUCT  ||  shipped_convois.is_contained(c)  ) {
 		return false;
@@ -7885,15 +8660,22 @@ bool convoi_t::board_carrier(convoihandle_t c, halthandle_t dest)
 	// the whole chain rides; every convoy in it stops being driven
 	convoihandle_t k = c;
 	while(  k.is_bound()  ) {
+		// the per-stop flags and the departure slot are already cleared above
+		k->push_goods_waiting_time_if_needed();
+		k->push_convoy_stopping_time();
+		// the convoy is still on the map, so the halt is found from its position.
+		k->release_departure_slot();
+		k->unset_convoi_coupling_in_progress();
+		k->loading_limit = 0;
+		k->loading_waiting_time = 0;
 		k->state = SHIPPED;
 		k->wait_lock = 0;
 		k->scheduled_departure_time = 0;
-		k->loading_limit = 0;
-		k->loading_waiting_time = 0;
 		k->unloading_done = false;
 		k->uncouple_done = false;
 		k->cease_coupling_due_to_length_over = false;
 		k->waiting_for_departure_allowance_by_other_convoy = false;
+		k->waiting_for_departure_make_another_convoy_depart = false;
 		k->shipping_wait_since = 0;
 		k->next_stop_index = 65535;
 		k->next_coupling_index = route_t::INVALID_INDEX;
@@ -7921,78 +8703,51 @@ bool convoi_t::board_carrier(convoihandle_t c, halthandle_t dest)
 }
 
 
-bool convoi_t::disembark_convoy(convoihandle_t c, halthandle_t halt)
+convoi_t::disembark_result_t convoi_t::disembark_convoy(convoihandle_t c, halthandle_t halt)
 {
-	if(  !c.is_bound()  ||  !halt.is_bound()  ||  c->get_vehicle_count() == 0  ) {
-		return false;
+	if(  !c.is_bound()  ||  !halt.is_bound()  ||  c->get_vehicle_count() == 0  ||  c->get_schedule() == NULL  ||  c->get_schedule()->empty()  ) {
+		return DISEMBARK_INVALID;
 	}
 	const waytype_t wt = c->front()->get_waytype();
+
+	// The convoy lands on the tile its schedule names and nowhere else, whatever else stands
+	// there. get_stoppable_halt() checks the way of our waytype and the owner's access.
+	grund_t *target = welt->lookup( c->get_schedule()->get_current_entry().pos );
+	if(  target == NULL  ||  haltestelle_t::get_stoppable_halt( target->get_pos(), c->get_owner(), wt ) != halt  ) {
+		return DISEMBARK_INVALID;
+	}
 
 	// The whole chain has to be placed at once: objlist_t is a uint8-indexed list capped at
 	// 254 entries and obj_add() simply returns false when it is full - a caller that ignores
 	// that (as convoi_t::start() does) leaves a vehicle belonging to no tile at all. A partial
 	// placement cannot be undone, so count first and place only if everything fits.
+	// A chain longer than MAX_DISEMBARK_VEHICLES could never fit, not even on an empty tile
+	// (the way, the halt building and signals take a few slots), so cut it while it is still
+	// aboard: the part behind the cut stays aboard as a convoy of its own and gets off once
+	// there is room again.
 	uint32 vehicle_count = 0;
 	convoihandle_t k = c;
 	while(  k.is_bound()  ) {
+		if(  vehicle_count + k->get_vehicle_count() > MAX_DISEMBARK_VEHICLES  ) {
+			if(  k == c  ) {
+				// a single convoy too long for any tile: it can never be put ashore
+				return DISEMBARK_INVALID;
+			}
+			convoihandle_t rest = k->get_parent_convoi()->uncouple_convoi( false );
+			for(  convoihandle_t r = rest;  r.is_bound();  r = r->get_coupling_convoi()  ) {
+				r->state = SHIPPED;
+			}
+			rest->carrier_convoi = self;
+			rest->shipping_wait_since = 0;
+			shipped_convois.append( rest );
+			break;
+		}
 		vehicle_count += k->get_vehicle_count();
 		k = k->get_coupling_convoi();
 	}
-
-	// The convoy's own current schedule entry is the tile it actually wants to stand on, so
-	// try that first; landing anywhere else in the halt only costs it a short shuffle, but
-	// landing exactly right means it can carry on without moving at all.
-	koord3d preferred = koord3d::invalid;
-	if(  c->get_schedule() != NULL  &&  !c->get_schedule()->empty()  ) {
-		preferred = c->get_schedule()->get_current_entry().pos;
-	}
-
-	grund_t *target = NULL;
-	for(  uint8 pass = 0;  pass < 2  &&  target == NULL;  pass++  ) {
-	FOR(slist_tpl<haltestelle_t::tile_t>, const &t, halt->get_tiles()) {
-		grund_t *gr = t.grund;
-		if(  gr == NULL  ) {
-			continue;
-		}
-		if(  pass == 0  &&  gr->get_pos() != preferred  ) {
-			// first pass: only the convoy's own scheduled tile
-			continue;
-		}
-		weg_t *w = gr->get_weg( wt );
-		if(  w == NULL  ) {
-			// Ships travel on open water, which carries no way object at all - so for water
-			// convoys a plain water tile of the halt is a perfectly good place to be set down.
-			// Every other waytype needs a real way here.
-			if(  !(wt == water_wt  &&  gr->is_water())  ) {
-				continue;
-			}
-		}
-		// the halt must really be usable by this convoy's owner - the carrier's owner is
-		// irrelevant, and access may have been revoked while the convoy was aboard
-		if(  !haltestelle_t::get_stoppable_halt( gr->get_pos(), c->get_owner(), wt ).is_bound()  ) {
-			continue;
-		}
-		if(  (uint32)gr->get_top() + vehicle_count > 254u  ) {
-			// tile object list would overflow
-			continue;
-		}
-		if(  schiene_t *sch = (w ? obj_cast<schiene_t>(w) : NULL)  ) {
-			// Rail-like ways are block reserved and schiene_t::reserve() grants its second
-			// slot only on a four-way tile with non-crossing directions - which a platform
-			// never is. So unlike road and water, only one convoy fits on a rail tile.
-			if(  sch->is_reserved()  ) {
-				continue;
-			}
-		}
-		target = gr;
-		break;
-	}
-	}
-
-	if(  target == NULL  ) {
-		// Nothing free right now. Keeping the convoy aboard and retrying at a later stop is
-		// far better than materialising it on top of another train.
-		return false;
+	if(  (uint32)target->get_top() + vehicle_count > 254u  ) {
+		// not enough room on the tile right now: stay aboard, the carrier waits for it
+		return DISEMBARK_WAIT;
 	}
 
 	// Put every vehicle of the chain on the target tile, off-map for now. start() adds the
@@ -8006,6 +8761,10 @@ bool convoi_t::disembark_convoy(convoihandle_t c, halthandle_t halt)
 		}
 		k = k->get_coupling_convoi();
 	}
+
+	// toll for the whole crossing, paid to the carrier; needs c's last_stop_pos, which is still the
+	// port it boarded at, so it must happen before c books the revenue of this leg
+	book_shipping_revenue( c, target->get_pos() );
 
 	// detach from the carrier before starting, so nothing can observe a half-shipped convoy
 	shipped_convois.remove( c );
@@ -8047,7 +8806,12 @@ bool convoi_t::disembark_convoy(convoihandle_t c, halthandle_t halt)
 		if(  c->get_schedule() != NULL  &&  !c->get_schedule()->empty()  ) {
 			next_stop = c->get_schedule()->get_next_entry().pos.get_2d();
 		}
-		const ribi_t::ribi way_ribi = target->get_weg_ribi( wt );
+		// prefer the directions it may actually drive off in; on a dead-end stop where signs
+		// mask out every direction, fall back to the way itself so it still faces somewhere
+		ribi_t::ribi way_ribi = target->get_weg_ribi( wt );
+		if(  way_ribi == ribi_t::none  ) {
+			way_ribi = target->get_weg_ribi_unmasked( wt );
+		}
 		uint32 best_dist = 0xFFFFFFFFu;
 		for(  uint8 r = 0;  r < 4;  r++  ) {
 			const ribi_t::ribi d = ribi_t::nesw[r];
@@ -8125,13 +8889,13 @@ bool convoi_t::disembark_convoy(convoihandle_t c, halthandle_t halt)
 
 	dbg->message("convoi_t::disembark_convoy()","%s put %s ashore at %s (%s)",
 		get_name(), c->get_name(), halt->get_name(), target->get_pos().get_str());
-	return true;
+	return DISEMBARK_DONE;
 }
 
 
 void convoi_t::handle_shipping_at_halt(halthandle_t halt)
 {
-	if(  !halt.is_bound()  ||  is_coupled()  ||  schedule == NULL  ||  anz_vehikel == 0  ) {
+	if(  !halt.is_bound()  ||  schedule == NULL  ||  anz_vehikel == 0  ) {
 		return;
 	}
 
@@ -8153,12 +8917,17 @@ void convoi_t::handle_shipping_at_halt(halthandle_t halt)
 		const halthandle_t dest = c->get_shipping_dest_halt();
 
 		// ---- arrived: this is the stop it wanted, and we may put things ashore here ----
+		bool no_landing_tile = false;
 		if(  can_unload_here  &&  dest.is_bound()  &&  dest == halt  ) {
-			// disembark_convoy() removes it from shipped_convois on success; on failure (no
-			// free tile of its waytype right now) it simply stays aboard and we try again at
-			// the next stop
-			disembark_convoy( c, halt );
-			continue;
+			// disembark_convoy() removes it from shipped_convois on success
+			const disembark_result_t result = disembark_convoy( c, halt );
+			if(  result != DISEMBARK_INVALID  ) {
+				// done, or waiting for room on its tile - is_waiting_for_disembark() then
+				// keeps us here until it is off
+				continue;
+			}
+			// its scheduled tile cannot take it: put it in a depot below
+			no_landing_tile = true;
 		}
 
 		// ---- still on its way? ----
@@ -8166,7 +8935,7 @@ void convoi_t::handle_shipping_at_halt(halthandle_t halt)
 		// notices everything that can go wrong mid-voyage: an UNLOAD_ALL inserted here or
 		// anywhere before the destination, the carrier's schedule (or its line's) edited so it
 		// no longer calls there, or the stop itself rebuilt or demolished.
-		if(  !unload_all_here  &&  dest.is_bound()  &&  can_deliver_shipped_to( dest )  ) {
+		if(  !no_landing_tile  &&  !unload_all_here  &&  dest.is_bound()  &&  can_deliver_shipped_to( dest )  ) {
 			continue;
 		}
 
@@ -8182,17 +8951,28 @@ void convoi_t::handle_shipping_at_halt(halthandle_t halt)
 			dbg->warning("convoi_t::handle_shipping_at_halt()",
 				"%s can no longer deliver %s to its stop - sent it to a depot", get_name(), c->get_name());
 			cbuffer_t buf;
-			buf.printf( translator::translate("%s was sent to a depot: %s can no longer reach its transfer stop."), c->get_name(), get_name() );
+			if(  no_landing_tile  ) {
+				buf.printf( translator::translate("%s was sent to a depot: its scheduled tile at %s cannot be used."), c->get_name(), halt->get_name() );
+			}
+			else {
+				buf.printf( translator::translate("%s was sent to a depot: %s can no longer reach its transfer stop."), c->get_name(), get_name() );
+			}
 			welt->get_message()->add_message( buf, halt->get_basis_pos(), message_t::warnings, PLAYER_FLAG|c->get_owner()->get_player_nr(), IMG_EMPTY );
 			continue;
 		}
 
-		// No depot of its waytype exists at all. Setting it down here is a poor outcome, but
-		// it beats destroying it - so try that before giving up.
-		if(  can_unload_here  &&  disembark_convoy( c, halt )  ) {
+		// No depot of its waytype exists at all. Setting it down is a poor outcome, but it beats
+		// destroying it - so try that before giving up. Still only on its scheduled tile, which
+		// works when that tile belongs to this halt.
+		const disembark_result_t result = can_unload_here ? disembark_convoy( c, halt ) : DISEMBARK_INVALID;
+		if(  result == DISEMBARK_DONE  ) {
 			cbuffer_t buf;
 			buf.printf( translator::translate("%s was put ashore at %s: it can no longer reach its transfer stop and there is no depot for it."), c->get_name(), halt->get_name() );
 			welt->get_message()->add_message( buf, halt->get_basis_pos(), message_t::warnings, PLAYER_FLAG|c->get_owner()->get_player_nr(), IMG_EMPTY );
+			continue;
+		}
+		if(  result == DISEMBARK_WAIT  ) {
+			// its tile has no room right now: keep it aboard and try again
 			continue;
 		}
 
@@ -8306,6 +9086,25 @@ void convoi_t::handle_shipping_at_halt(halthandle_t halt)
 }
 
 
+bool convoi_t::is_waiting_for_disembark(halthandle_t halt) const
+{
+	// handle_shipping_at_halt() puts ashore or sends to a depot everything that has to leave
+	// at this stop, so whatever is still aboard with this stop as destination is waiting for
+	// room on its tile. Carriers can be anywhere in the chain.
+	for(  convoihandle_t k = self;  k.is_bound();  k = k->get_coupling_convoi()  ) {
+		if(  k->get_schedule() == NULL  ||  k->get_schedule()->get_current_entry().is_no_unload()  ) {
+			continue;
+		}
+		FOR(vector_tpl<convoihandle_t>, const c, k->shipped_convois) {
+			if(  c.is_bound()  &&  c->get_shipping_dest_halt() == halt  ) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+
 bool convoi_t::is_waiting_for_carrier() const
 {
 	if(  schedule == NULL  ||  is_shipped()  ||  is_coupled()  ) {
@@ -8367,14 +9166,28 @@ bool convoi_t::teleport_to_nearest_depot(bool announce)
 	}
 	const waytype_t wt = front()->get_desc()->get_waytype();
 
-	// the whole chain has to belong to the same player and waytype, as betrete_depot() assumes
-	convoihandle_t c = get_coupling_convoi();
-	while(  c.is_bound()  ) {
-		if(  c->get_owner() != get_owner()  ||  c->front()->get_waytype() != front()->get_waytype()  ) {
-			return false;
+	// Split the chain where the owner or the waytype changes: every part goes to a depot of
+	// its own owner, instead of the whole chain being refused (and then destroyed).
+	// Done before a depot is chosen for us, and even if none is found below: the others must
+	// not share our fate. The chain is off the map, so no reservation is handed over.
+	for(  convoihandle_t k = self;  k.is_bound()  &&  k->get_coupling_convoi().is_bound();  k = k->get_coupling_convoi()  ) {
+		convoihandle_t next = k->get_coupling_convoi();
+		if(  next->anz_vehikel == 0  ||  next->get_owner() != k->get_owner()  ||  next->front()->get_waytype() != k->front()->get_waytype()  ) {
+			// uncouple_convoi() resets k->coupling_convoi and rest->parent_convoi
+			convoihandle_t rest = k->uncouple_convoi( false );
+			dbg->message( "convoi_t::teleport_to_nearest_depot()", "%s uncoupled from %s: it goes to a depot of its own owner",
+				rest->get_name(), k->get_name() );
+			// its own owner's nearest depot; this comes back here for it, so it is split again
+			// where needed. Must not be left alone when that fails: it would be on no tile and
+			// in no depot - send_offmap_chain_to_depots() handles that case.
+			if(  !rest->teleport_to_nearest_depot( announce )  ) {
+				send_offmap_chain_to_depots( rest );
+			}
+			break;
 		}
-		c = c->get_coupling_convoi();
 	}
+
+	convoihandle_t c;
 
 	depot_t *best = NULL;
 	uint32 best_dist = 0xFFFFFFFFu;
@@ -8432,15 +9245,27 @@ void convoi_t::disembark_all_forced()
 		c->carrier_convoi      = convoihandle_t();
 		c->shipping_wait_since = 0;
 
+		send_offmap_chain_to_depots( c );
+	}
+}
+
+
+void convoi_t::send_offmap_chain_to_depots(convoihandle_t c)
+{
+	while(  c.is_bound()  ) {
+		// teleport_to_nearest_depot() unchains (and sends here again) whatever its depot cannot take
 		if(  c->teleport_to_nearest_depot()  ) {
-			continue;
+			return;
 		}
-		// A convoy that is on no tile and in no depot cannot exist, so this is the one place
-		// where destroying someone else's convoy is the only remaining option.
+		// Its owner has no depot for it. A convoy that is on no tile and in no depot cannot
+		// exist, so this is the one place where destroying a convoy is the only option left -
+		// but only this one: its children may belong to someone who does have a depot.
+		const convoihandle_t next = c->uncouple_convoi( false );
 		cbuffer_t buf;
-		buf.printf( translator::translate("%s was lost with its carrier: no depot could be found for it."), c->get_name() );
+		buf.printf( translator::translate("%s was lost: no depot could be found for it."), c->get_name() );
 		welt->get_message()->add_message( buf, koord::invalid, message_t::warnings, PLAYER_FLAG|c->get_owner()->get_player_nr(), IMG_EMPTY );
 		c->destroy();
+		c = next;
 	}
 }
 
@@ -8544,7 +9369,44 @@ void convoi_t::book_shipping_toll()
 		// it - and only against the chain head, which is what shipped_convois holds
 		c->book( -toll_convoy, CONVOI_WAYTOLL );
 		c->book( -toll_convoy, CONVOI_PROFIT );
+		book( toll_convoy, CONVOI_WAYTOLL );
+		book( toll_convoy, CONVOI_PROFIT );
 	}
+}
+
+
+void convoi_t::book_shipping_revenue(convoihandle_t c, koord3d landing)
+{
+	if(  !c.is_bound()  ||  c->get_vehicle_count() == 0  ||  anz_vehikel == 0  ||  get_schedule() == NULL  ) {
+		return;
+	}
+	// no toll between a player's own convoys
+	if(  c->get_owner() == get_owner()  ) {
+		return;
+	}
+	// schedule waytypes, because front()->get_waytype() reports track_wt for trams
+	const waytype_t carrier_wt = get_schedule()->get_waytype();
+	const waytype_t shipped_wt = c->get_schedule() ? c->get_schedule()->get_waytype() : c->front()->get_waytype();
+	const sint64 value = welt->get_settings().get_shipping_revenue( shipped_wt, carrier_wt );
+	if(  value <= 0  ) {
+		return;
+	}
+	// priced like freight: per tile between the port of boarding and the landing, and per tile
+	// of deck the whole carried chain takes up
+	const sint64 dist = koord_distance( c->front()->last_stop_pos, landing );
+	const sint64 revenue = value * dist * (sint64)c->get_shipping_length() / CARUNITS_PER_TILE;
+	if(  revenue <= 0  ) {
+		return;
+	}
+	// Booked as way toll, exactly like book_shipping_toll(): the riding convoy's owner pays the
+	// carrier's owner.
+	get_owner()->book_toll_received( revenue, carrier_wt );
+	c->get_owner()->book_toll_paid( -revenue, shipped_wt );
+	// against the chain head, as with the shipping toll
+	c->book( -revenue, CONVOI_WAYTOLL );
+	c->book( -revenue, CONVOI_PROFIT );
+	book( revenue, CONVOI_WAYTOLL );
+	book( revenue, CONVOI_PROFIT );
 }
 
 

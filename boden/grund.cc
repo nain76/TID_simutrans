@@ -37,6 +37,7 @@
 #include "../obj/crossing.h"
 #include "../obj/groundobj.h"
 #include "../obj/label.h"
+#include "../simcity.h"
 #include "../obj/leitung2.h"
 #include "../obj/roadsign.h"
 #include "../obj/signal.h"
@@ -119,12 +120,33 @@ void grund_t::set_text(const char *text)
 }
 
 
+void grund_t::set_pos(koord3d newpos)
+{
+	if(  get_flag(has_text)  &&  newpos != pos  ) {
+		// the text table is keyed by position: re-key the entry
+		char *txt = ground_texts.remove( get_ground_text_key(pos) );
+		pos = newpos;
+		if(  txt  ) {
+			free( ground_texts.remove( get_ground_text_key(pos) ) );
+			ground_texts.put( get_ground_text_key(pos), txt );
+		}
+		else {
+			clear_flag(has_text);
+		}
+	}
+	else {
+		pos = newpos;
+	}
+}
+
+
 const char *grund_t::get_text() const
 {
 	const char *result = 0;
 	if(  get_flag(has_text)  ) {
 		result = ground_texts.get( get_ground_text_key(pos) );
 		if(result==NULL) {
+			// flag set but text missing: "undef" marks a broken label (repaired by fix_broken_texts after loading)
 			return "undef";
 		}
 		assert(result);
@@ -556,6 +578,67 @@ void grund_t::rotate90()
 	// if more than one tree on a tile .. resort since offsets changed
 	if(trees > 1) {
 		objlist.sort_trees(offset-trees+1u, trees);
+	}
+}
+
+
+// repairs labels after loading: call after cities and halts are finished
+void grund_t::fix_broken_texts()
+{
+	typedef inthashtable_tpl<uint64, char*> text_map;
+	vector_tpl<uint64> orphans;
+
+	// 1. text table entries without a tile that owns them (leftovers of moved/replaced ground)
+	FOR(text_map, const& iter, ground_texts) {
+		const koord3d k = get_ground_koord3d_key( iter.key );
+		const grund_t *gr = welt->lookup( k );
+		if(  gr == NULL  ||  !gr->get_flag(has_text)  ) {
+			orphans.append( iter.key );
+		}
+	}
+	FOR(vector_tpl<uint64>, const key, orphans) {
+		dbg->warning( "grund_t::fix_broken_texts()", "removing orphaned label '%s' at (%s)", ground_texts.get(key), get_ground_koord3d_key(key).get_str() );
+		free( ground_texts.remove(key) );
+	}
+
+	// 2. tiles with a flag but without text ("undef" is returned by get_text() for those)
+	for(  sint16 y = 0;  y < welt->get_size().y;  y++  ) {
+		for(  sint16 x = 0;  x < welt->get_size().x;  x++  ) {
+			const planquadrat_t *plan = welt->access(koord(x, y));
+			for(  uint8 i = 0;  i < plan->get_boden_count();  i++  ) {
+				grund_t *gr = plan->get_boden_bei(i);
+				if(  !gr->get_flag(has_text)  ) {
+					continue;
+				}
+				// get_text() returns "undef" if the text is missing
+				if(  strcmp(gr->get_text(), "undef") == 0  ) {
+					dbg->warning( "grund_t::fix_broken_texts()", "removing broken label at (%s)", gr->get_pos().get_str() );
+					const bool marker = gr->find<label_t>() != NULL;
+					if(  ground_texts.get( get_ground_text_key(gr->get_pos()) )  ) {
+						// a stored text "undef" is removed too
+						free( ground_texts.remove( get_ground_text_key(gr->get_pos()) ) );
+					}
+					gr->clear_flag(has_text);
+					if(  marker  ) {
+						gr->set_text("");
+					}
+				}
+			}
+		}
+	}
+
+	// 3. every halt needs a unique name
+	FOR(vector_tpl<halthandle_t>, const halt, haltestelle_t::get_alle_haltestellen()) {
+		halt->fix_name();
+	}
+
+	// 4. every city needs its name on its townhall tile
+	FOR(weighted_vector_tpl<stadt_t*>, const city, welt->get_cities()) {
+		grund_t *gr = welt->lookup_kartenboden( city->get_pos() );
+		if(  gr  &&  (!gr->get_flag(has_text)  ||  strcmp(gr->get_text(), city->get_name()) != 0)  ) {
+			dbg->warning( "grund_t::fix_broken_texts()", "restoring label of city %s", city->get_name() );
+			gr->set_text( city->get_name() );
+		}
 	}
 }
 
@@ -1995,6 +2078,23 @@ bool grund_t::would_merge_same_waytype_legs(waytype_t wegtyp, ribi_t::ribi ribi)
 }
 
 
+void grund_t::merge_same_waytype_legs(weg_t *removed_leg)
+{
+	weg_t *kept_leg = get_weg_nr(0)==removed_leg ? get_weg_nr(1) : get_weg_nr(0);
+	const ribi_t::ribi removed_ribi = removed_leg->get_ribi_unmasked();
+	removed_leg->mark_image_dirty( get_image(), 0 );
+	removed_leg->cleanup( NULL );
+	delete removed_leg;
+	flags &= ~has_way2;
+	kept_leg->ribi_add( removed_ribi );
+	// the tile's one wayobj spanned both legs and now lies on a single way, which (as any
+	// single way) is electrified wherever the catenary is - even if only the removed leg was
+	if(  wayobj_t *wo = get_wayobj( kept_leg->get_waytype() )  ) {
+		wo->update_electrification();
+	}
+}
+
+
 bool grund_t::weg_erweitern(waytype_t wegtyp, ribi_t::ribi ribi, const way_desc_t* new_desc, bool allow_same_waytype_dual_leg)
 {
 	// two same-waytype ways already coexist here as disjoint diagonal legs (see below) and
@@ -2006,18 +2106,11 @@ bool grund_t::weg_erweitern(waytype_t wegtyp, ribi_t::ribi ribi, const way_desc_
 	// The way builder refuses such routes beforehand when a leg is someone else's or a halt
 	// is here (way_builder_t::check_dual_leg_merges()); other callers may still get here.
 	if(  would_merge_same_waytype_legs( wegtyp, ribi )  ) {
-		weg_t *leg0 = get_weg_nr(0);
-		weg_t *leg1 = get_weg_nr(1);
 		// a halt cannot sit on a junction tile (see weg_entfernen())
 		if(  is_halt()  ) {
 			haltestelle_t::remove( NULL, get_pos() );
 		}
-		const ribi_t::ribi leg1_ribi = leg1->get_ribi_unmasked();
-		leg1->mark_image_dirty( get_image(), 0 );
-		leg1->cleanup( NULL );
-		delete leg1;
-		flags &= ~has_way2;
-		leg0->ribi_add( leg1_ribi );
+		merge_same_waytype_legs( get_weg_nr(1) );
 	}
 
 	// resolve which way we're extending. When two same-waytype legs still coexist (the second
@@ -2074,12 +2167,11 @@ bool grund_t::weg_erweitern(waytype_t wegtyp, ribi_t::ribi ribi, const way_desc_
 		weg->ribi_add(ribi);
 		weg->count_sign();
 		if(weg->is_electrified()) {
-			wayobj_t *wo = get_wayobj( wegtyp );
-			if( (ribi & wo->get_dir()) == 0 ) {
-				// ribi isn't set at wayobj;
+			if(  wayobj_t *wo = get_wayobj( wegtyp )  ) {
 				for( uint8 i = 0; i < 4; i++ ) {
-					// Add ribis to adjacent wayobj.
-					if( ribi_t::nesw[i] & ribi ) {
+					// Add ribis, which aren't set at wayobj yet, to it and to adjacent wayobj.
+					// (set_dir() also electrifies the leg reached on a two-leg tile)
+					if( ribi_t::nesw[i] & ribi & ~wo->get_dir() ) {
 						grund_t *next_gr;
 						if( get_neighbour( next_gr, wegtyp, ribi_t::nesw[i] ) ) {
 							wayobj_t *wo2 = next_gr->get_wayobj( wegtyp );
@@ -2228,12 +2320,7 @@ sint64 grund_t::weg_entfernen(waytype_t wegtyp, bool ribi_rem)
 								if(  to->is_halt()  ) {
 									haltestelle_t::remove( NULL, to->get_pos() );
 								}
-								const ribi_t::ribi remaining_bit = weg2->get_ribi_unmasked();
-								weg2->mark_image_dirty( to->get_image(), 0 );
-								weg2->cleanup( NULL );
-								delete weg2;
-								to->flags &= ~has_way2;
-								other_leg->ribi_add( remaining_bit );
+								to->merge_same_waytype_legs( weg2 );
 							}
 						}
 						to->calc_image();
@@ -2497,29 +2584,14 @@ wayobj_t *grund_t::get_wayobj( waytype_t wt ) const
 	return NULL;
 }
 
-bool grund_t::is_use_track_wt_ex_image(ribi_t::ribi backward_ribi){
+bool grund_t::is_use_ex_image(waytype_t wt, ribi_t::ribi backward_ribi){
 	ribi_t::ribi rotate_ribi = ribi_t::rotate90(backward_ribi);
 	ribi_t::ribi rotate_backward_ribi = ribi_t::backward(rotate_ribi);
 	grund_t *first_side;
 	grund_t *second_side;
-	if( get_neighbour(first_side, track_wt, rotate_ribi) && get_neighbour(second_side, track_wt, rotate_backward_ribi) ){
-		ribi_t::ribi first_side_ribi = first_side->get_weg(track_wt)->get_ribi_unmasked();
-		ribi_t::ribi second_side_ribi = second_side->get_weg(track_wt)->get_ribi_unmasked();
-		if(first_side_ribi == (rotate_backward_ribi | backward_ribi) && second_side_ribi == (rotate_ribi | backward_ribi)){
-			return true;
-		}
-	}
-	return false;
-}
-
-bool grund_t::is_use_wayobj_ex_image(ribi_t::ribi backward_ribi){
-	ribi_t::ribi rotate_ribi = ribi_t::rotate90(backward_ribi);
-	ribi_t::ribi rotate_backward_ribi = ribi_t::backward(rotate_ribi);
-	grund_t *first_side;
-	grund_t *second_side;
-	if( get_neighbour(first_side, track_wt, rotate_ribi) && get_neighbour(second_side, track_wt, rotate_backward_ribi) && first_side->get_wayobj(track_wt) && second_side->get_wayobj(track_wt) ){
-		ribi_t::ribi first_side_ribi = first_side->get_wayobj(track_wt)->get_dir();
-		ribi_t::ribi second_side_ribi = second_side->get_wayobj(track_wt)->get_dir();
+	if( get_neighbour(first_side, wt, rotate_ribi) && get_neighbour(second_side, wt, rotate_backward_ribi) ){
+		ribi_t::ribi first_side_ribi = first_side->get_weg_ribi_unmasked(wt, rotate_backward_ribi);
+		ribi_t::ribi second_side_ribi = second_side->get_weg_ribi_unmasked(wt, rotate_ribi);
 		if(first_side_ribi == (rotate_backward_ribi | backward_ribi) && second_side_ribi == (rotate_ribi | backward_ribi)){
 			return true;
 		}

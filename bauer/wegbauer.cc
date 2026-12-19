@@ -372,7 +372,9 @@ bool way_builder_t::check_crossing(const koord zv, const grund_t *bd, const way_
 	// entered via zv, so the new way's own local ribi bit on bd is backward(ribi_type(zv))
 	// (the side it was entered from). Checking that bit against the other way's ribi is
 	// enough to guarantee the way being built here can only end up as the exact opposite bend.
-	if (zv != koord(0,0)  &&  ribi_t::is_bend(w->get_ribi_unmasked())  &&  (w->get_ribi_unmasked() & ribi_t::backward(ribi_type(zv)))==0) {
+	// Not when closed diagonals are disallowed, unless our way already shares this tile.
+	if (zv != koord(0,0)  &&  ribi_t::is_bend(w->get_ribi_unmasked())  &&  (w->get_ribi_unmasked() & ribi_t::backward(ribi_type(zv)))==0
+	    &&  (allow_closed_diagonal  ||  bd->hat_weg(wtyp))) {
 		return true;
 	}
 	// check for existing crossing
@@ -517,6 +519,10 @@ bool way_builder_t::check_building( const grund_t *to, const koord dir ) const
 			// horizontal
 			gb_connected_direction = (layout&1) ? ribi_t::northwest : ribi_t::southeast;
 		}
+		if(  gb->get_tile2()  ) {
+			// closed diagonal stop: the second platform is on the other leg
+			gb_connected_direction |= gebaeude_t::get_diagonal_layout_ribi( gb->get_tile2()->get_layout() );
+		}
 		return r & gb_connected_direction;
 	}
 	return true;
@@ -526,6 +532,24 @@ bool way_builder_t::check_building( const grund_t *to, const koord dir ) const
 sint8 way_builder_t::get_way_height_offset(const grund_t *base) const
 {
 	return welt->get_settings().get_way_height_clearance() + height_offset + (base ? base->get_bridge_slope_extra_height() : 0);
+}
+
+
+bool way_builder_t::is_elevated_ground_usable(const grund_t *gr, ribi_t::ribi entry) const
+{
+	// an elevated ground always has a way, that indicates ownership
+	// (note: obj_count() does not count the ways, so it must not be used here)
+	const weg_t *w0 = gr->get_weg_nr(0);
+	if(  gr->get_typ()!=grund_t::monorailboden  ||  w0==NULL  ||  !check_owner(w0->get_owner(),player_builder)  ) {
+		return false;
+	}
+	if(  gr->get_weg(desc->get_wtyp())  ) {
+		return true;
+	}
+	// another waytype only: we may join it as a closed diagonal, if it is a bend which our way
+	// does not touch (the exact directions are checked by check_crossing() for each step)
+	return  allow_closed_diagonal  &&  !gr->has_two_ways()
+		&&  ribi_t::is_bend(w0->get_ribi_unmasked())  &&  (w0->get_ribi_unmasked() & entry)==0;
 }
 
 
@@ -542,6 +566,113 @@ grund_t *way_builder_t::find_base_for_elevated(const koord3d &upper_pos) const
 		}
 	}
 	return NULL;
+}
+
+
+grund_t *way_builder_t::get_fixed_height_ground(koord k, grund_t &dummy) const
+{
+	const koord3d pos(k, fixed_height_z);
+	if(  grund_t *gr = welt->lookup(pos)  ) {
+		return gr;
+	}
+	// simulate empty flat elevated tile
+	dummy.set_pos(pos);
+	dummy.set_grund_hang(slope_t::flat);
+	return &dummy;
+}
+
+
+bool way_builder_t::is_fixed_height_ground_usable(const grund_t *gr, ribi_t::ribi dir) const
+{
+	if(  welt->lookup(gr->get_pos())!=gr  ) {
+		// a simulated empty elevated tile: nothing at the way height yet
+		return true;
+	}
+	if(  gr->get_weg_nr(0)  ) {
+		// an elevated ground at our height (our waytype or a closed diagonal)
+		return is_elevated_ground_usable(gr, dir);
+	}
+	// an empty elevated ground can be used unless there is a powerline; any other ground
+	// (surface, bridge, tunnel) at the way height blocks this tile
+	return  gr->get_typ()==grund_t::monorailboden  &&  gr->find<leitung_t>()==NULL;
+}
+
+
+bool way_builder_t::check_fixed_height_clearance(const grund_t *gr, koord zv, sint32 *costs) const
+{
+	const koord k = gr->get_pos().get_2d();
+	const sint8 z = gr->get_pos().z;
+	const planquadrat_t *plan = welt->access(k);
+	if(  plan==NULL  ||  welt->lookup_hgt(k) < welt->get_water_hgt(k)  ) {
+		// outside the map or no suitable ground below (deep water)
+		return false;
+	}
+	const sint8 clearance = welt->get_settings().get_way_height_clearance();
+	// room needed between our way and a ground above it
+	const sint8 clearance_above = desc->get_topspeed()>0  ||  (bautyp&bautyp_mask)==leitung ? clearance : 1;
+
+	for(  uint32 i=0;  i<plan->get_boden_count();  i++  ) {
+		const grund_t *g = plan->get_boden_bei(i);
+		const sint8 gz = g->get_pos().z;
+		if(  gz==z  ||  g->ist_im_tunnel()  ) {
+			// the ground at our height is checked by is_fixed_height_ground_usable();
+			// grounds inside tunnels are below the surface and therefore below us
+			// (tunnel portals are surface grounds and are checked like any other ground)
+			continue;
+		}
+		if(  gz > z  ) {
+			// we must stay above the surface
+			if(  g->ist_karten_boden()  ||  gz - z < clearance_above  ) {
+				return false;
+			}
+			continue;
+		}
+
+		// a ground below the way
+		if(  g->hat_weg(air_wt)  ) {
+			return false;
+		}
+		// the slope of the ground is ignored as long as its highest point stays below the way:
+		// both the ground slope and the slope of a way on it (incl. a bridge ramp lifted on
+		// sloped terrain) must not reach the way height
+		const int way_top = gz + slope_t::max_diff(g->get_weg_hang()) + g->get_bridge_slope_extra_height();
+		const int ground_top = max( gz + (int)slope_t::max_diff(g->get_grund_hang()), way_top );
+		if(  ground_top >= z  ) {
+			return false;
+		}
+		// ways with vehicles and powerlines below need the way height clearance
+		const weg_t *w0 = g->get_weg_nr(0);
+		const weg_t *w1 = g->get_weg_nr(1);
+		const bool has_traffic = (w0  &&  w0->get_desc()->get_topspeed()>0)  ||  (w1  &&  w1->get_desc()->get_topspeed()>0);
+		const bool has_powerline = g->get_leitung()!=NULL;
+		if(  (has_traffic  ||  has_powerline)  &&  z - way_top < clearance  ) {
+			return false;
+		}
+		// powerlines close below the way can only be crossed straight
+		if(  z - way_top <= clearance  &&  !check_powerline( zv, g )  ) {
+			return false;
+		}
+		// buildings below need their height clearance
+		gebaeude_t *gb = g->find<gebaeude_t>();
+		if(  gb==NULL  ) {
+			// but depots might be overlooked ...
+			gb = g->get_depot();
+		}
+		if(  gb  ) {
+			if(  gb->get_tile()->get_desc()->get_height_clearance() > z - gz  ) {
+				return false;
+			}
+			// no halt => citybuilding => do not touch
+			if(  !check_owner(gb->get_owner(),player_builder)  ) {
+				if(  !welt->get_settings().get_allow_elevated_way_over_others_halt()  ||  !g->get_halt().is_bound()  ) {
+					return false;
+				}
+			}
+			// building above houses is expensive ... avoid it!
+			*costs += 4;
+		}
+	}
+	return true;
 }
 
 
@@ -569,6 +700,10 @@ bool way_builder_t::is_allowed_step(const grund_t *from, const grund_t *to, sint
 		auto blocks_air = [&](const grund_t* gr, koord step_zv) {
 			if(  !gr->hat_wege()  ||  gr->hat_weg(air_wt)  ) {
 				return false;
+			}
+			if(  !allow_closed_diagonal  ) {
+				// no closed diagonal with the other way allowed
+				return true;
 			}
 			ribi_t::ribi other_ribi = gr->get_weg_nr(0)->get_ribi_unmasked();
 			if(  step_zv == koord(0,0)  ) {
@@ -620,8 +755,25 @@ bool way_builder_t::is_allowed_step(const grund_t *from, const grund_t *to, sint
 
 	// universal check for elevated things ...
 	if(bautyp&elevated_flag) {
-		if(  is_upperlayer  ) {
-			if(  (to->get_typ() != grund_t::monorailboden ||  to->obj_count()==0  ||  to->obj_bei(0)->get_waytype() != desc->get_wtyp()  ||  !check_owner(to->obj_bei(0)->get_owner(),player_builder) )  ||  (from->get_typ() != grund_t::monorailboden ||  from->obj_count()==0  ||  from->obj_bei(0)->get_waytype() != desc->get_wtyp()  ||  !check_owner(from->obj_bei(0)->get_owner(),player_builder) )  ) {
+		if(  fixed_height  ) {
+			// 'from' and 'to' are already the grounds at the fixed way height (or simulated
+			// empty elevated tiles, see get_fixed_height_ground()); the grounds below are ignored
+			// except for the clearance checks
+			const ribi_t::ribi exit_ribi  = zv==koord(0,0) ? (ribi_t::ribi)ribi_t::none : ribi_type(zv);
+			const ribi_t::ribi entry_ribi = ribi_t::backward(exit_ribi);
+			if(  !is_fixed_height_ground_usable(to, entry_ribi)  ||  !is_fixed_height_ground_usable(from, exit_ribi)  ) {
+				return false;
+			}
+			sint32 dummy_cost = 0;
+			if(  !check_fixed_height_clearance(to, -zv, costs)  ||  (from!=to  &&  !check_fixed_height_clearance(from, zv, &dummy_cost))  ) {
+				return false;
+			}
+		}
+		else if(  is_upperlayer  ) {
+			// we leave 'from' towards zv and enter 'to' from the opposite side
+			const ribi_t::ribi exit_ribi  = zv==koord(0,0) ? (ribi_t::ribi)ribi_t::none : ribi_type(zv);
+			const ribi_t::ribi entry_ribi = ribi_t::backward(exit_ribi);
+			if(  !is_elevated_ground_usable(to, entry_ribi)  ||  !is_elevated_ground_usable(from, exit_ribi)  ) {
 				return false;
 			}
 		}
@@ -656,8 +808,8 @@ bool way_builder_t::is_allowed_step(const grund_t *from, const grund_t *to, sint
 			if(to2) {
 				if(to2->get_weg_nr(0)) {
 					// already an elevated ground here => it will have always a way object, that indicates ownership
-					ok = to2->get_typ()==grund_t::monorailboden  &&  check_owner(to2->obj_bei(0)->get_owner(),player_builder);
-					ok &= to2->get_weg_nr(0)->get_desc()->get_wtyp()==desc->get_wtyp();
+					// (our waytype, or another one on the opposite diagonal bend: closed diagonal)
+					ok = is_elevated_ground_usable(to2, zv==koord(0,0) ? (ribi_t::ribi)ribi_t::none : ribi_t::backward(ribi_type(zv)));
 				}
 				else {
 					ok = to2->find<leitung_t>()==NULL;
@@ -934,7 +1086,7 @@ bool way_builder_t::is_allowed_step(const grund_t *from, const grund_t *to, sint
 				bool other_way_ok = !to->hat_wege();
 				if(  !other_way_ok  ) {
 					const weg_t *other = to->get_weg_nr(0);
-					if(  other  &&  other->get_waytype()!=air_wt  &&  ribi_t::is_bend(other->get_ribi_unmasked())  ) {
+					if(  other  &&  other->get_waytype()!=air_wt  &&  ribi_t::is_bend(other->get_ribi_unmasked())  &&  allow_closed_diagonal  ) {
 						if(  zv==koord(0,0)  ) {
 							// standalone tile-validity check (from==to, e.g. as a route
 							// start/end candidate) -- no direction to test the bend
@@ -1259,6 +1411,8 @@ way_builder_t::way_builder_t(player_t* player) : next_gr(32)
 	overtaking_mode = twoway_mode;
 	street_flag = 0;
 	height_offset = 0;
+	fixed_height = false;
+	fixed_height_z = 0;
 	route_reversed = false;
 
 	keep_existing_ways = false;
@@ -1266,6 +1420,8 @@ way_builder_t::way_builder_t(player_t* player) : next_gr(32)
 	keep_existing_faster_ways = false;
 	build_sidewalk = false;
 	straight_route_mode = false;
+	tunnel_dual_leg_allowed = false;
+	allow_closed_diagonal = false;
 
 	vehicle_offset = 0;
 }
@@ -2158,6 +2314,248 @@ DBG_DEBUG("way_builder_t::intern_calc_route()","steps=%i  (max %i) in route, ope
 }
 
 
+/* A* route search for an elevated way at the fixed height fixed_height_z:
+ * the search runs on the 2D map, the surface ground of each tile serves as tile handle
+ * in the nodes and the marker (the grounds at the way height might not exist yet).
+ */
+sint32 way_builder_t::intern_calc_route_fixed_height(const koord3d start, const koord3d ziel)
+{
+	route.clear();
+	terraform_index.clear();
+
+	const sint8 z = fixed_height_z;
+	const koord start2d = start.get_2d();
+	const koord ziel2d = ziel.get_2d();
+	const koord3d ziel3d(ziel2d, z);
+
+	// fake empty elevated tiles
+	static monorailboden_t from_dummy(koord3d::invalid, slope_t::flat);
+	static monorailboden_t to_dummy(koord3d::invalid, slope_t::flat);
+
+	grund_t *start_handle = welt->lookup_kartenboden(start2d);
+	if(  start_handle==NULL  ||  welt->lookup_kartenboden(ziel2d)==NULL  ) {
+		return -1;
+	}
+	{
+		grund_t *gr = get_fixed_height_ground(start2d, from_dummy);
+		sint32 dummy = 0;
+		if(  !is_allowed_step(gr, gr, &dummy)  ) {
+			return -1;
+		}
+	}
+
+	// memory in static list ...
+	if(route_t::nodes==NULL) {
+		route_t::MAX_STEP = welt->get_settings().get_max_route_steps(); // may need very much memory => configurable
+		route_t::nodes = new route_t::ANode[route_t::MAX_STEP+4+1];
+	}
+
+	static binary_heap_tpl <route_t::ANode *> queue;
+
+	// initialize marker field
+	marker_t& marker = marker_t::instance(welt->get_size().x, welt->get_size().y);
+
+	// clear the queue (should be empty anyhow)
+	queue.clear();
+
+	route_t::ANode *tmp = NULL;
+	uint32 step = 0;
+	koord pos = start2d;
+
+	// get exclusively the tile list
+	route_t::GET_NODE();
+
+	tmp = &(route_t::nodes[step]);
+	step ++;
+	tmp->parent = NULL;
+	tmp->gr = start_handle;
+	tmp->f = calc_distance(koord3d(start2d, z), ziel3d, ziel3d);
+	tmp->g = 0;
+	tmp->dir = 0;
+	tmp->count = 0;
+	queue.insert(tmp);
+
+	INT_CHECK("wegbauer fixed height 1");
+
+	// to speed up search, but may not find all shortest ways
+	uint32 min_dist = 99999999;
+	settings_t const& s = welt->get_settings();
+
+	do {
+		route_t::ANode *test_tmp = queue.pop();
+
+		if(  marker.test_and_mark(test_tmp->gr)  ) {
+			// we were already here on a faster route, thus ignore this branch
+			continue;
+		}
+
+		tmp = test_tmp;
+		pos = tmp->gr->get_pos().get_2d();
+
+		if(  pos==ziel2d  ||  tmp->g>maximum  ) {
+			// we added a target to the closed list: we are finished
+			break;
+		}
+
+		grund_t *from = get_fixed_height_ground(pos, from_dummy);
+
+		// do not go backward; on an existing sloped elevated tile only along the slope
+		const ribi_t::ribi straight_dir = tmp->parent!=NULL ? ribi_type(pos - tmp->parent->gr->get_pos().get_2d()) : (ribi_t::ribi)ribi_t::all;
+		const ribi_t::ribi slope_dir = (slope_t::is_way_ns(from->get_weg_hang()) ? ribi_t::northsouth : ribi_t::none) | (slope_t::is_way_ew(from->get_weg_hang()) ? ribi_t::eastwest : ribi_t::none);
+		const ribi_t::ribi test_dir = slope_dir & ~ribi_t::backward(straight_dir);
+
+		next_gr.clear();
+		for(ribi_t::ribi r=1; (r&16)==0; r<<=1) {
+			if((r & test_dir)==0) {
+				continue;
+			}
+			grund_t *handle = welt->lookup_kartenboden(pos + koord(r));
+			if(  handle==NULL  ||  marker.is_marked(handle)  ) {
+				continue;
+			}
+			grund_t *to = get_fixed_height_ground(pos + koord(r), to_dummy);
+			// the way must stay at the same height across the tile border
+			if(  from->get_vmove(r)!=to->get_vmove(ribi_t::backward(r))  ||  !check_slope(from, to)  ) {
+				continue;
+			}
+			sint32 new_cost = 0;
+			if(  is_allowed_step(from, to, &new_cost)  ) {
+				next_gr.append(next_gr_t(handle, new_cost, 0));
+			}
+		}
+
+		// now check all valid ones ...
+		FOR(vector_tpl<next_gr_t>, const& r, next_gr) {
+			const koord to_pos = r.gr->get_pos().get_2d();
+
+			// new values for cost g
+			uint32 new_g = tmp->g + r.cost;
+
+			// check for curves
+			uint8 current_dir;
+			if(tmp->parent!=NULL) {
+				current_dir = ribi_type( tmp->parent->gr->get_pos().get_2d(), to_pos );
+				if(tmp->dir!=current_dir) {
+					new_g += s.way_count_curve;
+					if(tmp->parent->dir!=tmp->dir) {
+						// discourage double turns
+						new_g += s.way_count_double_curve;
+					}
+					else if(ribi_t::is_perpendicular(tmp->dir,current_dir)) {
+						// discourage v turns heavily
+						new_g += s.way_count_90_curve;
+					}
+				}
+			}
+			else {
+				current_dir = ribi_type( pos, to_pos );
+			}
+
+			const uint32 new_dist = calc_distance( koord3d(to_pos, z), ziel3d, ziel3d );
+
+			// special check for kinks at the end
+			if(new_dist==0  &&  current_dir!=tmp->dir) {
+				// discourage turn on last tile
+				new_g += s.way_count_double_curve;
+			}
+
+			if(new_dist<min_dist) {
+				min_dist = new_dist;
+			}
+			else if(new_dist>min_dist+50) {
+				// skip, if too far from current minimum tile
+				continue;
+			}
+
+			if((step&0x03)==0) {
+				INT_CHECK( "wegbauer fixed height 2" );
+			}
+
+			route_t::ANode *k=&(route_t::nodes[step]);
+			step++;
+
+			k->parent = tmp;
+			k->gr = r.gr;
+			k->g = new_g;
+			k->f = new_g+new_dist;
+			k->dir = current_dir;
+			k->count = 0;
+
+			queue.insert( k );
+		}
+
+	} while (!queue.empty() && step < route_t::MAX_STEP);
+
+	INT_CHECK("wegbauer fixed height 3");
+
+	route_t::RELEASE_NODE();
+
+	// target reached?
+	if(  pos!=ziel2d  ||  step>=route_t::MAX_STEP  ||  tmp->parent==NULL  ||  tmp->g > maximum  ) {
+		if (step>=route_t::MAX_STEP) {
+			dbg->warning("way_builder_t::intern_calc_route_fixed_height()","Too many steps (%i>=max %i) in route (too long/complex)",step,route_t::MAX_STEP);
+		}
+		return -1;
+	}
+
+	const sint32 cost = tmp->g;
+	// reached => construct route (positions of the elevated tiles)
+	while(tmp != NULL) {
+		route.append( koord3d(tmp->gr->get_pos().get_2d(), z) );
+		tmp = tmp->parent;
+	}
+	return cost;
+}
+
+
+void way_builder_t::intern_calc_straight_route_fixed_height(const koord3d start, const koord3d ziel)
+{
+	route.clear();
+	terraform_index.clear();
+
+	const sint8 z = fixed_height_z;
+	koord pos = start.get_2d();
+	const koord ziel2d = ziel.get_2d();
+	if(  !welt->is_within_limits(pos)  ||  !welt->is_within_limits(ziel2d)  ) {
+		return;
+	}
+
+	// fake empty elevated tiles
+	static monorailboden_t from_dummy(koord3d::invalid, slope_t::flat);
+	static monorailboden_t to_dummy(koord3d::invalid, slope_t::flat);
+
+	sint32 dummy_cost = 0;
+	grund_t *from = get_fixed_height_ground(pos, from_dummy);
+	bool ok = is_allowed_step(from, from, &dummy_cost);
+	route.append( koord3d(pos, z) );
+
+	while(  ok  &&  pos!=ziel2d  ) {
+		// shortest way
+		ribi_t::ribi diff;
+		if(abs(pos.x-ziel2d.x)>=abs(pos.y-ziel2d.y)) {
+			diff = (pos.x>ziel2d.x) ? ribi_t::west : ribi_t::east;
+		}
+		else {
+			diff = (pos.y>ziel2d.y) ? ribi_t::north : ribi_t::south;
+		}
+		grund_t *to = get_fixed_height_ground(pos + koord(diff), to_dummy);
+		// the way must stay at the same height across the tile border
+		ok = from->get_vmove(diff)==to->get_vmove(ribi_t::backward(diff))  &&  check_slope(from, to)  &&  is_allowed_step(from, to, &dummy_cost);
+
+		pos += koord(diff);
+		route.append( koord3d(pos, z) );
+		// the next step starts here (from_dummy must not alias to_dummy)
+		from = get_fixed_height_ground(pos, from_dummy);
+		DBG_MESSAGE("way_builder_t::intern_calc_straight_route_fixed_height()","step %s = %i",koord(diff).get_str(),ok);
+	}
+
+	if(  !ok  ) {
+		route.clear();
+		terraform_index.clear();
+	}
+}
+
+
 // special for starting/landing runways
 bool way_builder_t::intern_calc_route_runways(koord3d start3d, const koord3d ziel3d)
 {
@@ -2273,6 +2671,13 @@ void way_builder_t::calc_straight_route(koord3d start, const koord3d ziel)
 		// these are straight anyway ...
 		intern_calc_route_runways(start, ziel);
 	}
+	else if(  fixed_height  &&  (bautyp&elevated_flag)  ) {
+		intern_calc_straight_route_fixed_height(start,ziel);
+		if (route.empty()) {
+			intern_calc_straight_route_fixed_height(ziel,start);
+			route_reversed = true;
+		}
+	}
 	else {
 		intern_calc_straight_route(start,ziel);
 		if (route.empty()) {
@@ -2325,7 +2730,17 @@ uint32 ms = dr_time();
 		route_reversed = false;
 		keep_existing_city_roads |= (bautyp&bot_flag)!=0;
 		sint32 cost2;
-		if(desc->get_styp() == type_elevated) {
+		if(  fixed_height  &&  (bautyp&elevated_flag)  ) {
+			cost2 = intern_calc_route_fixed_height(start[0], ziel[0]);
+			INT_CHECK("wegbauer 1165");
+			if(cost2 < 0) {
+				intern_calc_route_fixed_height(ziel[0], start[0]);
+				route_reversed = true;
+				check_dual_leg_merges();
+				return route_reversed;
+			}
+		}
+		else if(desc->get_styp() == type_elevated) {
 			cost2 = intern_calc_route_elevated(start[0], ziel[0]);
 			INT_CHECK("wegbauer 1165");
 			if(cost2 < 0) {
@@ -2353,7 +2768,10 @@ uint32 ms = dr_time();
 		swap(terraform_index, terraform_index2);
 		route_reversed = true;
 		sint32 cost;
-		if(desc->get_styp() == type_elevated) {
+		if(  fixed_height  &&  (bautyp&elevated_flag)  ) {
+			cost = intern_calc_route_fixed_height(start[0], ziel[0]);
+		}
+		else if(desc->get_styp() == type_elevated) {
 			cost = intern_calc_route_elevated(start[0], ziel[0]);
 		}
 		else {
@@ -2516,7 +2934,8 @@ sint64 way_builder_t::calc_costs()
 		sint64 replace_cost = 0;
 
 		koord3d pos = route[i];
-		if( is_elevated ) {
+		if(  is_elevated  &&  !fixed_height  ) {
+			// fixed height: the route already holds the elevated positions
 			pos.z += get_way_height_offset( welt->lookup(route[i]) );
 		}
 		const grund_t* gr = welt->lookup(pos);
@@ -2524,8 +2943,17 @@ sint64 way_builder_t::calc_costs()
 			if( bautyp&tunnel_flag ) {
 				const tunnel_t *tunnel = gr->find<tunnel_t>();
 				assert( tunnel );
-				if( tunnel->get_desc() == tunnel_desc ) {
-					continue; // Nothing to pay on this tile.
+				if(  is_tunnel_dual_leg( gr, route.get_ribi(i) )  ) {
+					// a new independent leg in the existing tunnel: pay for the way only
+					const way_desc_t *wb = tunnel_desc->get_way_desc();
+					if(  wb==NULL  ) {
+						wb = way_builder_t::weg_search( tunnel_desc->get_waytype(), tunnel_desc->get_topspeed(), 0, type_flat );
+					}
+					costs -= wb ? wb->get_price() : 0;
+					continue;
+				}
+				if(  tunnel->get_desc() == tunnel_desc  ||  tunnel->get_desc()->get_waytype() != tunnel_desc->get_waytype()  ) {
+					continue; // Nothing to pay on this tile (a tunnel of another waytype is never replaced).
 				}
 				old_speedlimit = tunnel->get_desc()->get_topspeed();
 			}
@@ -2604,6 +3032,27 @@ sint64 way_builder_t::calc_costs()
 }
 
 
+static bool is_direction_already_built(const grund_t *gr, waytype_t wt, ribi_t::ribi ribi);
+
+
+bool way_builder_t::is_tunnel_dual_leg(const grund_t *gr, ribi_t::ribi ribi) const
+{
+	if(  !allow_closed_diagonal  ||  !(bautyp&tunnel_flag)  ||  !tunnel_desc  ||  tunnel_desc->get_waytype()==powerline_wt
+	  ||  gr==NULL  ||  gr->get_typ()!=grund_t::tunnelboden  ||  gr->has_two_ways()  ||  ribi==ribi_t::none  ) {
+		return false;
+	}
+	const weg_t *weg = gr->get_weg_nr(0);
+	if(  weg==NULL  ||  !ribi_t::is_bend( weg->get_ribi_unmasked() )  ||  (ribi & weg->get_ribi_unmasked())!=0  ) {
+		return false;
+	}
+	// a different waytype on the opposite diagonal bend never meets ours at the tile center
+	// (see check_crossing()), so it is always added as the second way - as on the ground.
+	// The same waytype is joined into a junction unless ctrl is pressed
+	// (same condition as in grund_t::weg_erweitern()/neuen_weg_bauen()).
+	return  weg->get_waytype()!=tunnel_desc->get_waytype()  ||  tunnel_dual_leg_allowed;
+}
+
+
 // adds the ground before underground construction
 bool way_builder_t::build_tunnel_tile()
 {
@@ -2650,24 +3099,57 @@ bool way_builder_t::build_tunnel_tile()
 			cost -= tunnel_desc->get_price();
 			player_t::add_maintenance( player_builder,  tunnel_desc->get_maintenance(), tunnel_desc->get_finance_waytype() );
 		}
+		else if(  is_tunnel_dual_leg( gr, route.get_ribi(i) )  ) {
+			// the way is disjoint from the existing diagonal bend here (a different waytype, or
+			// the same waytype with ctrl pressed), so it becomes an independent second way
+			// (closed diagonal) inside the same tunnel
+			weg_t *weg = weg_t::alloc(tunnel_desc->get_waytype());
+			weg->set_desc( wb );
+			gr->neuen_weg_bauen(weg, route.get_ribi(i), player_builder, true);
+			weg->set_max_speed(tunnel_desc->get_topspeed());
+			if(  tunnel_desc->get_waytype()==road_wt  ) {
+				strasse_t* str = (strasse_t*) weg;
+				str->set_overtaking_mode(overtaking_mode);
+				update_ribi_mask_oneway(str,i);
+				str->set_street_flag(street_flag);
+			}
+			weg->set_vehicle_offset(vehicle_offset);
+			// the maintenance of the second way is not covered by the tunnel
+			// (tunnel_t only takes over the maintenance of one way of its own waytype, also
+			// when loading); the tunnel_t of this tile is kept as it is
+			gr->calc_image();
+			cost -= wb->get_price();
+		}
 		else if(  gr->get_typ() == grund_t::tunnelboden  ) {
 			// check for extension only ...
 			if(  tunnel_desc->get_waytype() != powerline_wt  ) {
-				gr->weg_erweitern( tunnel_desc->get_waytype(), route.get_ribi(i) );
+				const waytype_t wt = tunnel_desc->get_waytype();
+				const ribi_t::ribi ribi = route.get_ribi(i);
+				// a leg already owning this direction counts as extended
+				if(  !is_direction_already_built( gr, wt, ribi )  ) {
+					gr->weg_erweitern( wt, ribi );
+				}
 
 				tunnel_t *tunnel = gr->find<tunnel_t>();
 				assert( tunnel );
-				// take the faster way
-				if(  !keep_existing_faster_ways  ||  (tunnel->get_desc()->get_topspeed() < tunnel_desc->get_topspeed())  ) {
+				// pick the leg we are on when two same-waytype legs coexist here
+				weg_t *weg = gr->get_weg(wt, ribi);
+				if(  weg==NULL  ) {
+					// no way of our waytype here (should have been refused by the route search)
+					continue;
+				}
+				// take the faster way; a tunnel_t of another waytype (closed diagonal with a
+				// different waytype) belongs to the other way and is never replaced
+				if(  tunnel->get_desc()->get_waytype()==wt
+				  &&  (!keep_existing_faster_ways  ||  (tunnel->get_desc()->get_topspeed() < tunnel_desc->get_topspeed()))  ) {
 					player_t::add_maintenance(player_builder, -tunnel->get_desc()->get_maintenance(), tunnel->get_desc()->get_finance_waytype());
 					player_t::add_maintenance(player_builder,  tunnel_desc->get_maintenance(), tunnel->get_desc()->get_finance_waytype() );
 
 					tunnel->set_desc(tunnel_desc);
-					weg_t *weg = gr->get_weg(tunnel_desc->get_waytype());
 					weg->set_desc(wb);
 					weg->set_max_speed(tunnel_desc->get_topspeed());
 					if(  tunnel_desc->get_waytype()==road_wt  ) {
-						strasse_t* str = (strasse_t*)gr->get_weg(road_wt);
+						strasse_t* str = (strasse_t*)weg;
 						assert(str);
 						str->set_overtaking_mode(overtaking_mode);
 						str->set_street_flag(street_flag);
@@ -2689,7 +3171,7 @@ bool way_builder_t::build_tunnel_tile()
 					cost -= tunnel_desc->get_price();
 				}
 				if(  tunnel_desc->get_waytype()==road_wt  ) {
-					strasse_t *str = (strasse_t*)gr->get_weg(road_wt);
+					strasse_t *str = (strasse_t*)weg;
 					update_ribi_mask_oneway(str,i);
 				}
 			}
@@ -2711,6 +3193,18 @@ bool way_builder_t::build_tunnel_tile()
 
 void way_builder_t::build_elevated()
 {
+	if(  fixed_height  ) {
+		// the route already holds the positions of the elevated tiles: all flat
+		FOR(koord3d_vector_t, const& i, route) {
+			planquadrat_t* const plan = welt->access(i.get_2d());
+			if(  plan->get_boden_in_hoehe(i.z)==NULL  ) {
+				monorailboden_t* const monorail = new monorailboden_t(i, slope_t::flat);
+				plan->boden_hinzufuegen(monorail);
+				monorail->calc_image();
+			}
+		}
+		return;
+	}
 	FOR(koord3d_vector_t, & i, route) {
 		planquadrat_t* const plan = welt->access(i.get_2d());
 
@@ -2777,7 +3271,7 @@ void way_builder_t::build_road()
 
 		// a leg already owning this direction counts as extended; get_weg(road_wt, ribi) below picks it
 		bool extend = is_direction_already_built(gr, road_wt, route.get_short_ribi(i))
-			||  gr->weg_erweitern(road_wt, route.get_short_ribi(i), desc, straight_route_mode);
+			||  gr->weg_erweitern(road_wt, route.get_short_ribi(i), desc, straight_route_mode  &&  allow_closed_diagonal);
 
 		// bridges/tunnels have their own track type and must not upgrade
 		if(gr->get_typ()==grund_t::brueckenboden  ||  gr->get_typ()==grund_t::tunnelboden) {
@@ -2849,7 +3343,7 @@ void way_builder_t::build_road()
 			str->set_street_flag(street_flag);
 			str->set_gehweg(add_sidewalk);
 			str->set_vehicle_offset(vehicle_offset);
-			cost = -gr->neuen_weg_bauen(str, route.get_short_ribi(i), player_builder, straight_route_mode)-desc->get_price();
+			cost = -gr->neuen_weg_bauen(str, route.get_short_ribi(i), player_builder, straight_route_mode  &&  allow_closed_diagonal)-desc->get_price();
 
 			// into UNDO-list, so we can remove it later
 			if(player_builder!=NULL) {
@@ -2885,7 +3379,7 @@ void way_builder_t::build_track()
 
 			// a leg already owning this direction counts as extended; get_weg(wtyp, ribi) below picks it
 			bool const extend = is_direction_already_built(gr, desc->get_wtyp(), ribi)
-				||  gr->weg_erweitern(desc->get_wtyp(), ribi, desc, straight_route_mode);
+				||  gr->weg_erweitern(desc->get_wtyp(), ribi, desc, straight_route_mode  &&  allow_closed_diagonal);
 
 			// bridges/tunnels have their own track type and must not upgrade
 			if((gr->get_typ()==grund_t::brueckenboden ||  gr->get_typ()==grund_t::tunnelboden)  &&  gr->get_weg_nr(0)->get_waytype()==desc->get_wtyp()) {
@@ -2955,7 +3449,7 @@ void way_builder_t::build_track()
 				weg_t* const sch = weg_t::alloc(desc->get_wtyp());
 				sch->set_desc(desc);
 
-				cost = -gr->neuen_weg_bauen(sch, ribi, player_builder, straight_route_mode)-desc->get_price();
+				cost = -gr->neuen_weg_bauen(sch, ribi, player_builder, straight_route_mode  &&  allow_closed_diagonal)-desc->get_price();
 				sch->set_vehicle_offset(vehicle_offset);
 
 				// connect canals to sea
@@ -3169,14 +3663,21 @@ void way_builder_t::build_river()
 		if(  gr->get_typ()!=grund_t::wasser  ) {
 			// get direction
 			ribi_t::ribi ribi = i<end_n-1 ? route.get_short_ribi(i) : ribi_type(route[i-1]-route[i]);
-			bool extend = gr->weg_erweitern(water_wt, ribi);
-			if(  !extend  ) {
+			if(  i==start_n  &&  start_n>0  ) {
+				// The route may leave a river and join it again: the tiles below start_n are not built,
+				// so do not point to a land tile which does not point back.
+				const grund_t *gr_below = welt->lookup_kartenboden(route[i-1].get_2d());
+				if(  !gr_below->is_water()  &&  !(gr_below->get_weg_ribi_unmasked(water_wt) & ribi_type(route[i]-route[i-1]))  ) {
+					ribi &= ~ribi_type(route[i-1]-route[i]);
+				}
+			}
+			if(  gr->weg_erweitern(water_wt, ribi)  ) {
+				last_common_water_tile = i;
+			}
+			else if(  ribi!=ribi_t::none  ) {
 				weg_t *river=weg_t::alloc(water_wt);
 				river->set_desc(desc);
 				gr->neuen_weg_bauen(river, ribi, NULL);
-			}
-			else {
-				last_common_water_tile = i;
 			}
 		}
 		else {

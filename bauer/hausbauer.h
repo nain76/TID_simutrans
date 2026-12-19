@@ -157,10 +157,27 @@ public:
 	// desc has to have 48 layouts.
 	static gebaeude_t* build_station_on_diagonal_way(player_t* player, koord3d pos, const building_desc_t* desc, const ribi_t::ribi way_connection, halthandle_t halt);
 
+	// Build a stop on a closed diagonal tile (two disjoint diagonal legs @p leg1 and @p leg2 of
+	// the stop's waytype): one building with a platform image for each leg (see gebaeude_t::get_tile2()).
+	// desc has to have 48 layouts.
+	static gebaeude_t* build_station_on_closed_diagonal(player_t* player, koord3d pos, const building_desc_t* desc, const ribi_t::ribi leg1, const ribi_t::ribi leg2, halthandle_t halt);
+
 	// Build a stop on a sloped way tile.
 	// Slope image offsets per flat pattern: N/W single=+48, S/E single=+64, N/W double=+80, S/E double=+96.
 	// If the descriptor does not have slope images the flat layout is used unchanged.
 	static gebaeude_t* build_station_on_slope_way(player_t* player, koord3d pos, int layout, const building_desc_t* desc, halthandle_t halt);
+
+	// Build a stop on a flat, isolated way tile (way ribi is ribi_t::none).
+	// The stop is not connected to anything, so @p layout is used as is (no end bits are
+	// derived from neighbours and the neighbouring stops are not changed).
+	// Default layout: 0 (two layouts) or 6 (isolated NS, both ends) for more layouts.
+	static gebaeude_t* build_station_on_isolated_way(player_t* player, koord3d pos, int layout, const building_desc_t* desc, halthandle_t halt);
+
+	/**
+	 * Next layout of a stop on an isolated way when rotated by the rotate tool:
+	 * 0 <-> 1 (two layouts), 6 <-> 7 (eight layouts), 6 -> 15 -> 14 -> 7 -> 6 (16 and more layouts).
+	 */
+	static uint8 get_next_isolated_station_layout(const building_desc_t* desc, uint8 layout);
 
 	/// @returns house list of type @p typ
 	static const vector_tpl<const building_desc_t *> *get_list(building_desc_t::btype typ);
@@ -202,6 +219,10 @@ public:
 	static void cleanup_multitile_buildings_finish_rd();
 
 private:
+	// Layout of a stop on the diagonal leg @p way_connection at @p pos. Also clears the
+	// end bits of the neighbouring stops along this leg.
+	static uint8 calc_diagonal_station_layout(koord3d pos, const ribi_t::ribi way_connection);
+
 	static gebaeude_t* build_station_extension_depot_with_complete_layout_bits(player_t* player, koord3d pos, int layout, const building_desc_t* desc, void* param);
 };
 

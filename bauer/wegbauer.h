@@ -142,6 +142,15 @@ private:
 	sint8 height_offset;
 
 	/**
+	 * Only for elevated way: true when the whole way is built flat at the fixed height
+	 * fixed_height_z, independent of the height and the slope of the ground below
+	 * (way tool with shift pressed). In this mode the route holds the positions of the
+	 * elevated tiles themselves, not the positions of their base grounds.
+	 */
+	bool fixed_height;
+	sint8 fixed_height_z;
+
+	/**
 	 * If a way is built on top of another way, should the type
 	 * of the former way be kept or replaced (true == keep)
 	 */
@@ -156,6 +165,30 @@ private:
 	 * independent second diagonal leg (weg_nr(1)) instead of extending the existing way.
 	 */
 	bool straight_route_mode;
+
+	/**
+	 * Underground ways are always built with calc_straight_route(), so straight_route_mode
+	 * alone does not tell whether ctrl was pressed there. The tunnel tool sets this flag
+	 * from its ctrl state: only then build_tunnel_tile() adds a same-waytype way disjoint
+	 * from an existing diagonal bend as an independent second leg (closed diagonal)
+	 * instead of extending the existing way into a junction.
+	 */
+	bool tunnel_dual_leg_allowed;
+
+	/**
+	 * true if the existing elevated ground @p gr can carry our way: it has our waytype, or
+	 * (closed diagonal) a single way of another waytype on a diagonal bend that does not use
+	 * @p entry (ribi_t::none: no direction known yet)
+	 */
+	bool is_elevated_ground_usable(const grund_t *gr, ribi_t::ribi entry) const;
+
+	/**
+	 * true: closed diagonals may be created, i.e. a second same-waytype leg (ctrl) or a
+	 * different waytype on the opposite diagonal bend of a tile. Off by default (AI, cities,
+	 * ...); the way/tunnel tools switch it on only when "allow closed diagonal" is selected.
+	 * Tiles which already carry both ways can always be continued.
+	 */
+	bool allow_closed_diagonal;
 
 	bool build_sidewalk;
 
@@ -199,6 +232,31 @@ private:
 	void intern_calc_straight_route(const koord3d start, const koord3d ziel);
 
 	sint32 intern_calc_route_elevated(const koord3d start, const koord3d ziel);
+
+	/**
+	 * Fixed height elevated way (see fixed_height): the ground at fixed_height_z on tile @p k,
+	 * or, if there is none, @p dummy placed there as an empty flat elevated ground.
+	 */
+	grund_t *get_fixed_height_ground(koord k, grund_t &dummy) const;
+
+	/**
+	 * Fixed height elevated way: true if @p gr (from get_fixed_height_ground()) can carry the
+	 * new way when it is left/entered via @p dir. An existing ground at the way height must be
+	 * a usable elevated ground; any other ground there (e.g. the surface) blocks the tile.
+	 */
+	bool is_fixed_height_ground_usable(const grund_t *gr, ribi_t::ribi dir) const;
+
+	/**
+	 * Fixed height elevated way: checks all other grounds of the tile of @p gr against the
+	 * way height: no ground may reach above the way, ways (with vehicles) and powerlines below
+	 * need the way height clearance, buildings below their height clearance, and grounds above
+	 * (bridges, elevated ways) must leave room for our vehicles.
+	 * @param zv direction of the way on this tile (for powerline crossings)
+	 */
+	bool check_fixed_height_clearance(const grund_t *gr, koord zv, sint32 *costs) const;
+
+	sint32 intern_calc_route_fixed_height(const koord3d start, const koord3d ziel);
+	void intern_calc_straight_route_fixed_height(const koord3d start, const koord3d ziel);
 
 	// clears the route when building it would merge two same-waytype diagonal legs on a tile
 	// where a leg is not ours or a halt sits (see grund_t::would_merge_same_waytype_legs())
@@ -248,6 +306,15 @@ public:
 
 	void set_build_sidewalk(bool yesno) { build_sidewalk = yesno; }
 
+	/// true: closed diagonals (two ways on disjoint diagonal bends) may be created
+	void set_allow_closed_diagonal(bool yesno) { allow_closed_diagonal = yesno; }
+
+	/// allow building a second, independent diagonal leg in tunnels (ctrl pressed)
+	void set_tunnel_dual_leg_allowed(bool yesno) { tunnel_dual_leg_allowed = yesno; }
+
+	/// true if build_tunnel_tile() adds the way with @p ribi as a second leg on @p gr
+	bool is_tunnel_dual_leg(const grund_t *gr, ribi_t::ribi ribi) const;
+
 	void init_builder(bautyp_t wt, const way_desc_t * desc, const tunnel_desc_t *tunnel_desc=NULL, const bridge_desc_t *bridge_desc=NULL);
 
 	void set_maximum(uint32 n) { maximum = n; }
@@ -256,6 +323,10 @@ public:
 	void set_vehicle_offset(sint8 a) { vehicle_offset = a; }
 	void set_street_flag(uint8 a) { street_flag = a; }
 	void set_height_offset(sint8 a) { height_offset = a; }
+
+	/// elevated ways only: build the whole way flat at height @p z (see fixed_height)
+	void set_fixed_height(sint8 z) { fixed_height = true; fixed_height_z = z; }
+	bool is_fixed_height() const { return fixed_height; }
 
 	way_builder_t(player_t *player);
 
