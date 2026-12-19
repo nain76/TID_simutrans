@@ -564,7 +564,10 @@ function renderStationCfg() {
 	</div>`;
 	// not while typing or choosing in it (a pressed button does not keep it from being drawn again)
 	if (box.dataset.html === html || box.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+	// the signals chosen for a lever pair stay chosen when it is drawn again (between choosing them and pressing まとめる)
+	const chosen = ["pairL", "pairR"].map(id => box.querySelector("#" + id)?.value);
 	box.innerHTML = box.dataset.html = html;
+	["pairL", "pairR"].forEach((id, i) => { const sel = box.querySelector("#" + id); if (sel && chosen[i] && [...sel.options].some(o => o.value === chosen[i])) sel.value = chosen[i]; });
 	for (const b of box.querySelectorAll("[data-kind]")) b.addEventListener("click", () => {
 		const kind = Number(b.dataset.kind);
 		if ((kind === 1) === relay) return;

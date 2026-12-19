@@ -403,6 +403,8 @@ try {
 	await page.waitForSelector("#pairAdd");
 	await page.selectOption("#pairL", "3,5,0");
 	await page.selectOption("#pairR", "5,7,0");
+	// the settings are drawn again before まとめる is pressed (the game's state changed): the chosen signals stay
+	await page.evaluate(() => { document.getElementById("stationCfg").dataset.html = ""; document.activeElement?.blur(); render(); });
 	await page.click("#pairAdd");
 	await waitFor(async () => ((await stA()).pairs || []).length === 1, 10000, "lever pair");
 	await page.click("nav button[data-tab=run]");
