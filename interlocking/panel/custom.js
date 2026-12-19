@@ -362,6 +362,9 @@ function renderCustom() {
 	// magnets and memos: at the lever / point / destination of their tile, else along the track line
 	if (!cpEdit && tab === "run") {
 		const placeOf = (pos) => {
+			// a tag or memo anywhere on the custom panel: in quarters of a step of its grid (one on the track plan: not here)
+			if (pos[2] === MARK_FREE_PANEL) return [X(pos[0] / 4), Y(pos[1] / 4)];
+			if (pos[2] === MARK_FREE_PLAN) return null;
 			const k = key(pos);
 			const p = parts.find(q => "SPD".includes(q.t) && q.b && q.b[0] && key(q.b[0]) === k);
 			if (p) return [X(p.x1), Y(p.y1)];
@@ -373,8 +376,9 @@ function renderCustom() {
 			if ("SP".includes(p.t) && p.b && p.b[0]) targets.push([p.b[0], X(p.x1), Y(p.y1)]);
 			if (p.t === "T") (p.b || []).forEach((t, i) => { const f = p.b.length > 1 ? i / (p.b.length - 1) : .5; targets.push([t, X(p.x1 + (p.x2 - p.x1) * f), Y(p.y1 + (p.y2 - p.y1) * f)]); });
 		}
-		drawMarks(g, st, placeOf, sc, targets);
-		drawMarkTargets(g, targets, sc);
+		const freeAt = (px, py) => [Math.round(px / G * 4), Math.round(py / G * 4), MARK_FREE_PANEL];
+		drawMarks(g, st, placeOf, sc, targets, freeAt, [-16, -16, GW * G + 16, GH * G + 16]);
+		drawMarkTargets(g, targets, sc, freeAt, [-20, -20, GW * G + 20, GH * G + 20]);
 	}
 	if (cpEdit) bindEditor(svg, g, G);
 	// not editing: the editor's mouse handlers must not stay on the drawing (they need cpEdit)

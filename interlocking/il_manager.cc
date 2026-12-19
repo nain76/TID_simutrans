@@ -59,6 +59,11 @@
 #define IL_MAX_PART_TEXT 2000
 // magnets and memos of a station
 #define IL_MAX_MARKS 500
+// a tag or memo put anywhere on the panel, not on a tile: the height of its position says where
+// (on the track plan: x, y in quarters of a tile; on the custom panel: x, y in quarters of a step of its grid)
+#define IL_MARK_FREE_PLAN -128
+#define IL_MARK_FREE_PANEL -127
+static inline bool free_mark_pos(koord3d p) { return p.z == IL_MARK_FREE_PLAN  ||  p.z == IL_MARK_FREE_PANEL; }
 
 // line panels (路線盤) of a game
 #define IL_MAX_LINES 32
@@ -1516,8 +1521,9 @@ const char *interlocking_manager_t::execute(const char *param, player_t *player)
 		else if(  st->marks.get_count() >= IL_MAX_MARKS  ||  (n >= 8  &&  strlen(f[7]) > IL_MAX_PART_TEXT)  ) {
 			error = "too many magnets";
 		}
-		else if(  world()->lookup(pos) == NULL  ) {
-			error = "no track at this position";
+		else if(  free_mark_pos(pos)  ?  f[5][0] == 'X'  :  world()->lookup(pos) == NULL  ) {
+			// anywhere on the panel: tags and memos only (out of use blocks the track it lies on)
+			error = free_mark_pos(pos) ? "out of use only on track" : "no track at this position";
 		}
 		else {
 			il_mark_t *m = new il_mark_t();
@@ -1551,8 +1557,8 @@ const char *interlocking_manager_t::execute(const char *param, player_t *player)
 		else if(  m == NULL  ) {
 			error = "magnet not found";
 		}
-		else if(  world()->lookup(pos) == NULL  ) {
-			error = "no track at this position";
+		else if(  free_mark_pos(pos)  ?  m->kind == 'X'  :  world()->lookup(pos) == NULL  ) {
+			error = free_mark_pos(pos) ? "out of use only on track" : "no track at this position";
 		}
 		else {
 			m->pos = pos;
@@ -2549,7 +2555,7 @@ void interlocking_manager_t::rescan_station(il_station_t *st)
 	// 4b. magnets and memos on track that is gone
 	uint32 marks_gone = 0;
 	for(  uint32 i = st->marks.get_count();  i-- > 0;  ) {
-		if(  get_rail(st->marks[i]->pos) == NULL  ) {
+		if(  !free_mark_pos(st->marks[i]->pos)  &&  get_rail(st->marks[i]->pos) == NULL  ) {
 			delete st->marks[i];
 			st->marks.remove_at(i);
 			marks_gone++;
@@ -3641,7 +3647,16 @@ void interlocking_manager_t::rotate90(sint16 y_size)
 			st->area_pos[i].rotate90(y_size);
 		}
 		FOR(vector_tpl<il_mark_t *>, m, st->marks) {
-			m->pos.rotate90(y_size);
+			if(  m->pos.z == IL_MARK_FREE_PLAN  ) {
+				// a point on the track plan in quarters of a tile: tile t spans [t, t+1), turned to (y_size + 1) - y
+				const sint16 nx = (sint16)(4 * (y_size + 1) - m->pos.y);
+				m->pos.y = m->pos.x;
+				m->pos.x = nx;
+			}
+			else if(  m->pos.z != IL_MARK_FREE_PANEL  ) {
+				// (one on the custom panel stays: the drawing does not turn)
+				m->pos.rotate90(y_size);
+			}
 		}
 		if(  st->view_set  ) {
 			koord3d a(st->view_x1, st->view_y1, 0), b(st->view_x2, st->view_y2, 0);

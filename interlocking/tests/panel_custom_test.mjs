@@ -172,6 +172,37 @@ try {
 	await waitFor(async () => !((await st()).stations[0].marks || []).some(m => m.k === "X"), 10000, "magnet removed");
 	check(true, "the magnet is removed with はがす");
 	await page.click("#markBar [data-mtool=del]");
+	// tags anywhere on the panel (a corner, no track there): on the custom panel and on the track plan, each shown on its own
+	const corner = async () => { const r = await page.locator("#map").boundingBox(); return [r.x + 12, r.y + 12]; };
+	await page.click("#markBar [data-mtool=M]");
+	await page.click("#markBar [data-mword='工事']");
+	let [cx0, cy0] = await corner();
+	await page.mouse.click(cx0, cy0);
+	await waitFor(async () => ((await st()).stations[0].marks || []).some(m => m.pos[2] === -127), 10000, "a tag on the custom panel");
+	check(true, "a tag put at a corner of the custom panel (no track there)");
+	await page.click("#viewbar button[data-cp=auto]");
+	await sleep(800);
+	[cx0, cy0] = await corner();
+	await page.mouse.click(cx0, cy0);
+	await waitFor(async () => ((await st()).stations[0].marks || []).some(m => m.pos[2] === -128), 10000, "a tag on the track plan");
+	check(true, "a tag put at a corner of the track plan");
+	await page.click("#markBar [data-mtool=M]");   // tool off
+	const freeMarks = (await st()).stations[0].marks.filter(m => m.pos[2] < -100);
+	const onPlan = freeMarks.find(m => m.pos[2] === -128), onPanel = freeMarks.find(m => m.pos[2] === -127);
+	await page.waitForSelector(`#map [data-mark='${onPlan.id}']`);
+	check(await page.locator(`#map [data-mark='${onPanel.id}']`).count() === 0, "the track plan shows its own tag, not the custom panel's");
+	check((await page.textContent("#markBar")).includes("盤の上（略図）"), "the list tells where they are");
+	// dragged to another free place
+	const mb = await page.locator(`#map [data-mark='${onPlan.id}']`).boundingBox();
+	await page.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2); await page.mouse.down();
+	await page.mouse.move(mb.x + 60, mb.y + 50, { steps: 4 }); await page.mouse.move(mb.x + 120, mb.y + 30, { steps: 4 }); await page.mouse.up();
+	await waitFor(async () => { const m = (await st()).stations[0].marks.find(x => x.id === onPlan.id); return m && m.pos[2] === -128 && m.pos.join() !== onPlan.pos.join(); }, 10000, "free tag moved");
+	check(true, "the tag dragged to another free place");
+	await page.click("#viewbar button[data-cp=custom]");
+	await page.waitForSelector(`#map [data-mark='${onPanel.id}']`);
+	check(await page.locator(`#map [data-mark='${onPlan.id}']`).count() === 0, "the custom panel shows its own tag only");
+	await page.screenshot({ path: path.join(shots, "custom_free_marks.png") });
+	for (const m of freeMarks) await page.evaluate((c) => fetch("/api/cmd", { method: "POST", headers: { "X-IL-Panel": "1" }, body: c }), `mk_del,${(await st()).stations[0].id},${m.id}`);
 
 	console.log("[8] rebinding (付け直し), a new track line, export and import");
 	await page.click("#viewbar button[data-cp=edit]");

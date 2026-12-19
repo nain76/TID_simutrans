@@ -356,8 +356,21 @@ function renderMap() {
 	// magnets and memos, and (with a tool chosen) where they can be put
 	else if (st && tab === "run") {
 		const spots = tiles.filter(t => isVisible(t) && t.r).map(t => [t.p, cx(t.p), cy(t.p)]);
-		drawMarks(g, st, (p) => { const t = tileIndex.get(key(p)); return t && isVisible(t) ? [cx(t.p), cy(t.p)] : null; }, sc, spots);
-		drawMarkTargets(g, spots, sc);
+		// a tag or memo anywhere on the track plan: a point of the map in quarters of a tile (tile t spans [t, t+1))
+		const uvc = (x, y) => { const lx = x - a.x1, ly = y - a.y1; return rot === 0 ? [lx, ly] : rot === 1 ? [H0 - ly, lx] : rot === 2 ? [W0 - lx, H0 - ly] : [ly, W0 - lx]; };
+		const freeAt = (px, py) => {
+			const u = px / CELL, v = py / CELL;
+			const [lx, ly] = rot === 0 ? [u, v] : rot === 1 ? [v, H0 - u] : rot === 2 ? [W0 - u, H0 - v] : [W0 - v, u];
+			return [Math.round((lx + a.x1) * 4), Math.round((ly + a.y1) * 4), MARK_FREE_PLAN];
+		};
+		const markAt = (p) => {
+			if (p[2] === MARK_FREE_PLAN) { const [u, v] = uvc(p[0] / 4, p[1] / 4); return [u * CELL, v * CELL]; }
+			if (p[2] === MARK_FREE_PANEL) return null;
+			const t = tileIndex.get(key(p));
+			return t && isVisible(t) ? [cx(t.p), cy(t.p)] : null;
+		};
+		drawMarks(g, st, markAt, sc, spots, freeAt, [-M, -M, w + M, h + M]);
+		drawMarkTargets(g, spots, sc, freeAt, [-M, -M, w + M, h + M]);
 	}
 	// the signal pointed at in a list of the setup tab
 	if (hoverSignal) {

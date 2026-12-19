@@ -15,6 +15,7 @@ let zoom = Number(localStore("zoom")) || 1;
 const ZOOM_MIN = 0.5, ZOOM_MAX = 6;
 
 const ERRORS = {
+	"out of use only on track": "使用停止は線路・信号・ポイントにだけ貼れます",
 	"unknown line panel": "その路線盤はありません（ほかの人が削除しました）",
 	"too many line panels": "路線盤は32個までです",
 	"bad name": "名前が正しくありません",

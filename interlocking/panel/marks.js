@@ -1,5 +1,7 @@
 // TID interlocking panel: magnets and memos (マグネット・メモ)
 // They lie on a game tile (track, signal, platform end, point), are stored in the game and seen by everybody.
+// Tags and memos may also lie anywhere on the panel: their position then has the height MARK_FREE_PLAN (on the track
+// plan: x, y in quarters of a tile) or MARK_FREE_PANEL (on the custom panel: x, y in quarters of a step of its grid).
 // 使用停止 (X) blocks routes over its tile and the lever / point under it; tags (M) and memos (O) only show.
 "use strict";
 
@@ -12,6 +14,9 @@ const MARK_COLORS = ["#2f6fdf", "#e0a100", "#1f9d55", "#c2410c", "#7c3aed"];
 const MARK_WORDS = ["回送", "臨時", "試運転", "保守", "工事", "注意", "徐行"];
 const markTextOf = (m) => { try { return decodeURIComponent(m.s || ""); } catch (e) { return m.s || ""; } };
 const monthText = (m) => `${Math.floor(m / 12)}年${m % 12 + 1}月`;
+const MARK_FREE_PLAN = -128, MARK_FREE_PANEL = -127;
+const isFreeMark = (pos) => pos[2] === MARK_FREE_PLAN || pos[2] === MARK_FREE_PANEL;
+const markPlace = (pos) => pos[2] === MARK_FREE_PLAN ? "盤の上（略図）" : pos[2] === MARK_FREE_PANEL ? "盤の上（カスタム盤）" : `(${pos.join(", ")})`;
 
 // the section of the run tab: tools, tag words and colours, the list of what lies on the panel
 function renderMarkBar() {
@@ -23,9 +28,9 @@ function renderMarkBar() {
 	const html = `<div class="row">${tool("X", "使用停止", "線路・信号・ポイントに貼ると、そこを通る進路が取れず、てこ・ポイントも扱えなくなる")}${tool("M", "札", "列車番号や「回送」などの札を貼る（表示だけ）")}${tool("O", "メモ", "付せんを貼る（表示だけ）")}${tool("del", "はがす", "押してから、はがすマグネット・メモを押す")}</div>
 		${markTool === "M" ? `<div class="row"><input id="markText" value="${esc(markText)}" size="10" placeholder="札の文字">${MARK_WORDS.map(w => `<button data-mword="${esc(w)}" class="chip">${esc(w)}</button>`).join("")}</div>
 			<div class="row">${MARK_COLORS.map((c, i) => `<button data-mcolor="${i}" class="swatch ${markColor === i ? "on" : ""}" style="background:${c}" title="色"></button>`).join("")}</div>` : ""}
-		${markTool ? `<p class="hint">${markTool === "del" ? "はがすマグネット・メモを押してください。" : "地図の線路・信号・ポイントを押すと貼ります。"}（もう一度ボタンを押すとやめる）</p>` : ""}
+		${markTool ? `<p class="hint">${markTool === "del" ? "はがすマグネット・メモを押してください。" : markTool === "X" ? "地図の線路・信号・ポイントを押すと貼ります。" : "地図の線路・信号・ポイントを押すと、そこに貼ります。盤の空いた所（四隅など）を押すと、その場所に貼ります。"}（もう一度ボタンを押すとやめる）</p>` : ""}
 		${marks.length ? `<div class="marklist">${marks.map(m => `<div class="row"><span class="mk-${m.k}" style="${m.k === "M" ? `background:${MARK_COLORS[m.c % MARK_COLORS.length]}` : ""}">${m.k === "X" ? "使用停止" : m.k === "O" ? "メモ" : esc(markTextOf(m))}</span>
-			<span class="hint">${m.k === "O" ? esc(markTextOf(m)).slice(0, 30) + "　" : ""}(${m.pos.join(", ")}) ${monthText(m.m)} ${esc(companyName(m.o))}</span><button data-mdel="${m.id}" title="はがす">✕</button></div>`).join("")}</div>` : `<p class="hint">貼ってあるものはありません</p>`}`;
+			<span class="hint">${m.k === "O" ? esc(markTextOf(m)).slice(0, 30) + "　" : ""}${markPlace(m.pos)} ${monthText(m.m)} ${esc(companyName(m.o))}</span><button data-mdel="${m.id}" title="はがす">✕</button></div>`).join("")}</div>` : `<p class="hint">貼ってあるものはありません</p>`}`;
 	if (box.dataset.html === html || box.contains(document.activeElement) && document.activeElement.id === "markText") return;
 	box.innerHTML = box.dataset.html = html;
 	for (const b of box.querySelectorAll("[data-mtool]")) b.addEventListener("click", () => { markTool = markTool === b.dataset.mtool ? null : b.dataset.mtool; render(); });
@@ -36,10 +41,11 @@ function renderMarkBar() {
 	if (t) t.addEventListener("input", () => { markText = t.value; });
 }
 
-// a click on the map with a tool chosen
+// a click on the map with a tool chosen (on a tile, or anywhere on the panel: a free position)
 function markClicked(pos) {
 	const st = station();
 	if (!markTool || markTool === "del" || !st) return false;
+	if (isFreeMark(pos) && markTool === "X") { toast("使用停止は線路・信号・ポイントにだけ貼れます", true); return true; }
 	const clean = (s) => encodeURIComponent(s.replace(/[\r\n]+/g, " ").slice(0, 120));
 	if (markTool === "X") command(`mk_add,${st.id},${pos.join(",")},X,0`, "使用停止");
 	else if (markTool === "M") command(`mk_add,${st.id},${pos.join(",")},M,${markColor},${clean(markText || "札")}`, "札 " + markText);
@@ -51,8 +57,9 @@ function markClicked(pos) {
 }
 
 // magnets and memos on the drawing; at(pos) gives the place on the drawing (or null), targets the tiles
-// a magnet may be dragged to ([pos, x, y] on the drawing)
-function drawMarks(g, st, at, sc, targets = []) {
+// a magnet may be dragged to ([pos, x, y] on the drawing), freeAt(x, y) the free position at a place of the drawing
+// (null: none on this drawing)
+function drawMarks(g, st, at, sc, targets = [], freeAt = null, bounds = null) {
 	if (!st || !st.marks) return;
 	const count = new Map();
 	for (const m of st.marks) {
@@ -61,12 +68,19 @@ function drawMarks(g, st, at, sc, targets = []) {
 		const k = key(m.pos);
 		const n = count.get(k) || 0;
 		count.set(k, n + 1);
-		const x = p[0] + 10 * sc, y = p[1] - 14 * sc - n * 15 * sc;
+		// on a tile: beside it (several stacked); anywhere on the panel: just there
+		const free = isFreeMark(m.pos);
+		let x = free ? p[0] : p[0] + 10 * sc, y = free ? p[1] : p[1] - 14 * sc - n * 15 * sc;
 		const grp = el("g", { class: "mark clickable", "data-mark": m.id }, g);
 		const text = m.k === "X" ? "使用停止" : m.k === "O" ? "✎" : markTextOf(m);
 		const fs = Math.max(9, 10 * sc);
 		const w = m.k === "O" ? 16 * sc : [...text].reduce((s, c) => s + (c.charCodeAt(0) > 255 ? fs : fs * .62), 0) + 8;
 		const fill = m.k === "X" ? "#d62828" : m.k === "O" ? "#ffe066" : MARK_COLORS[m.c % MARK_COLORS.length];
+		// one put at the very edge of the panel: drawn wholly inside it
+		if (free && bounds) {
+			x = Math.max(bounds[0] + w / 2 + 2, Math.min(bounds[2] - w / 2 - 2, x));
+			y = Math.max(bounds[1] + fs + 2, Math.min(bounds[3] - fs - 2, y));
+		}
 		el("rect", { x: x - w / 2, y: y - fs * .8, width: w, height: fs * 1.6, rx: m.k === "O" ? 1 : 4, fill, stroke: "#111", "stroke-width": 1 }, grp);
 		el("text", { x, y: y + fs * .35, "font-size": fs, "font-weight": 700, fill: m.k === "O" ? "#5b4300" : "#fff", "text-anchor": "middle" }, grp).textContent = text;
 		if (m.k === "X") el("line", { x1: p[0] - 9 * sc, y1: p[1] - 9 * sc, x2: p[0] + 9 * sc, y2: p[1] + 9 * sc, stroke: "#d62828", "stroke-width": 3, "pointer-events": "none" }, grp);
@@ -77,7 +91,7 @@ function drawMarks(g, st, at, sc, targets = []) {
 			lines.forEach((l, i) => { el("text", { x: x - 2, y: y + fs * 2.2 + i * fs * 1.3, "font-size": fs, fill: "#3d3200" }, grp).textContent = l; });
 			el("text", { x: x - 2, y: y + fs * 2.2 + lines.length * fs * 1.3 + 2, "font-size": fs * .85, fill: "#7a6a20" }, grp).textContent = `${monthText(m.m)} ${companyName(m.o)}`;
 		}
-		grp.appendChild(el("title", {})).textContent = (m.k === "X" ? "使用停止（ここを通る進路は取れません）" : m.k === "O" ? "メモ：" + markTextOf(m) : "札：" + markTextOf(m)) + `　${monthText(m.m)} ${companyName(m.o)}` + (markTool === "del" ? "（押すとはがす）" : "（ドラッグでほかの線路・信号・ポイントへ移せる）");
+		grp.appendChild(el("title", {})).textContent = (m.k === "X" ? "使用停止（ここを通る進路は取れません）" : m.k === "O" ? "メモ：" + markTextOf(m) : "札：" + markTextOf(m)) + `　${monthText(m.m)} ${companyName(m.o)}` + (markTool === "del" ? "（押すとはがす）" : m.k === "X" ? "（ドラッグでほかの線路・信号・ポイントへ移せる）" : "（ドラッグで、ほかの線路・信号・ポイントや盤の空いた所へ移せる）");
 		let drag = null;
 		grp.addEventListener("pointerdown", (e) => {
 			if (markTool === "del" || e.button !== 0) return;
@@ -102,11 +116,14 @@ function drawMarks(g, st, at, sc, targets = []) {
 			markDragging = false;
 			if (!d.moved) return;
 			grp.dataset.dragged = "1";
-			// dropped: onto the nearest tile it may lie on (near enough), else back where it was
+			// dropped: onto the nearest tile it may lie on (near enough); a tag or memo elsewhere just where it was dropped;
+			// else back where it was
 			const tx = p[0] + d.dx, ty = p[1] + d.dy;
 			let best = null, bd = Infinity;
 			for (const t of targets) { const dd = Math.hypot(t[1] - tx, t[2] - ty); if (dd < bd) { bd = dd; best = t; } }
-			if (best && bd < 24 * sc && key(best[0]) !== key(m.pos)) command(`mk_mov,${st.id},${m.id},${best[0].join(",")}`, (m.k === "X" ? "使用停止" : m.k === "O" ? "メモ" : "札") + " を移す");
+			const what = (m.k === "X" ? "使用停止" : m.k === "O" ? "メモ" : "札") + " を移す";
+			if (best && bd < 24 * sc) { if (key(best[0]) !== key(m.pos)) command(`mk_mov,${st.id},${m.id},${best[0].join(",")}`, what); }
+			else if (m.k !== "X" && freeAt) { const fp = freeAt(x + d.dx, y + d.dy); if (fp) command(`mk_mov,${st.id},${m.id},${fp.join(",")}`, what); }
 			render();
 		});
 		grp.addEventListener("click", (e) => {
@@ -118,9 +135,21 @@ function drawMarks(g, st, at, sc, targets = []) {
 	}
 }
 
-// targets for placing a magnet, on top of the drawing (a circle per tile / part)
-function drawMarkTargets(g, targets, sc) {
+// targets for placing a magnet, on top of the drawing (a circle per tile / part); with freeAt, a press anywhere else on the
+// drawing puts a tag or memo there (area: [x1, y1, x2, y2] of the drawing that takes it)
+function drawMarkTargets(g, targets, sc, freeAt = null, area = null) {
 	if (!markTool || markTool === "del") return;
+	if (freeAt && area && markTool !== "X") {
+		const bg = el("rect", { x: area[0], y: area[1], width: area[2] - area[0], height: area[3] - area[1], fill: "transparent", class: "markfree" }, g);
+		g.insertBefore(bg, g.firstChild);   // below everything: the parts of the drawing keep their clicks
+		bg.addEventListener("click", (e) => {
+			e.stopPropagation();
+			const pt = g.ownerSVGElement.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+			const q = pt.matrixTransform(g.getScreenCTM().inverse());
+			const fp = freeAt(q.x, q.y);
+			if (fp) markClicked(fp);
+		});
+	}
 	for (const [pos, x, y] of targets) {
 		const c = el("circle", { cx: x, cy: y, r: 9 * sc, fill: "rgba(255,224,102,.12)", stroke: "rgba(255,224,102,.5)", "stroke-dasharray": "2 2", class: "clickable marktarget" }, g);
 		c.appendChild(el("title", {})).textContent = `ここに貼る (${pos.join(", ")})`;

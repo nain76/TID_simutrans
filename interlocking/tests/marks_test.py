@@ -10,7 +10,7 @@ Magnets and memos (マグネット・メモ) (scenario il-tandem).
 
 Usage: marks_test.py --sim build/default/sim --workdir <dir>
 """
-import argparse, os, subprocess, sys, time
+import argparse, json, urllib.request, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from run_test import Panel, check, start_game, wait_until, simple_tool_id, PORT
 
@@ -85,12 +85,31 @@ def run(args):
         check(r["ok"], f"the route can be set again ({r.get('error')})")
         check(p.cmd(f"cancel,{rid}")["ok"], "cancelled")
 
+        print("[3b] tags and memos anywhere on the panel (not on a tile)")
+        # height -128: on the track plan, x, y in quarters of a tile; -127: on the custom panel, in quarters of a grid step
+        check(p.cmd(f"mk_add,{sid},2,90,-128,M,2,%E5%9B%9B%E9%9A%85")["ok"], "a tag at a corner of the track plan (no track there)")
+        check(p.cmd(f"mk_add,{sid},8,4,-127,O,0,free")["ok"], "a memo anywhere on the custom panel")
+        r = p.cmd(f"mk_add,{sid},3,3,-128,X,0")
+        check(not r["ok"] and r["error"] == "out of use only on track", f"out of use only on track ({r.get('error')})")
+        free_tag = next(m for m in marks() if m["pos"] == [2, 90, -128])
+        check(p.cmd(f"mk_mov,{sid},{free_tag['id']},6,5,0")["ok"] and p.cmd(f"mk_mov,{sid},{free_tag['id']},40,60,-128")["ok"], "moved onto a tile and back to a free place")
+        check(p.cmd(f"mk_add,{sid},5,5,0,X,0")["ok"], "an out of use on the track again")
+        x_on = next(m for m in marks() if m["k"] == "X")
+        check(not p.cmd(f"mk_mov,{sid},{x_on['id']},40,60,-128")["ok"], "out of use cannot be moved to a free place")
+        check(p.cmd(f"mk_del,{sid},{x_on['id']}")["ok"], "removed again")
+        check(p.cmd(f"st_rescan,{sid}")["ok"] and sum(1 for m in marks() if m["pos"][2] < -100) == 2, "re-reading the track keeps those not on a tile")
+
         print("[4] turned with the map, kept in the savegame")
         before = marks()
         rot = simple_tool_id("TOOL_ROTATE90")
+        size = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/info").read())["map"]
         p.request(f"debug_tool {rot} ")
         p.wait_event(lambda e: e["type"] == "rotated", 30)
         check([m["pos"] for m in marks()] != [m["pos"] for m in before], "the magnets turn with the map")
+        turned = {m["id"]: m["pos"] for m in marks()}
+        check(turned[free_tag["id"]] == [4 * size[1] - 60, 40, -128], f"one on the track plan turns as a point of the map ({turned[free_tag['id']]}, map {size})")
+        memo_free = next(m for m in before if m["pos"] == [8, 4, -127])
+        check(turned[memo_free["id"]] == [8, 4, -127], "one on the custom panel stays (the drawing does not turn)")
         for _ in range(3):
             p.request(f"debug_tool {rot} ")
             p.wait_event(lambda e: e["type"] == "rotated", 30)
