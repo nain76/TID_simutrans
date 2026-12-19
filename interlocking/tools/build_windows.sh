@@ -6,6 +6,7 @@
 # Needs: g++-mingw-w64-x86-64-posix, cmake, curl. Builds static zlib, bzip2, libpng, freetype
 # and zstd into <work dir>/prefix, then build/win64/sim.exe with config.win64.
 set -e
+R=$(cd "$(dirname "$0")/../.." && pwd)   # the repository (before the cd into the work dir below)
 W=$(cd "$1" && pwd)
 H=x86_64-w64-mingw32
 P=$W/prefix
@@ -33,7 +34,7 @@ case "\$*" in *--cflags*) echo "-I$P/include/freetype2" ;; *) echo "-L$P/lib -lf
 EOT
 chmod +x "$W/ft-config"
 
-cd "$(dirname "$0")/../.."
+cd "$R"
 cat > config.win64 <<EOT
 BACKEND = gdi
 OSTYPE = mingw
@@ -57,7 +58,7 @@ LDFLAGS += -L$P/lib
 EOT
 # newer windres cannot take the preprocessor command line of common.mk: compile the resource directly
 mkdir -p build/win64
-$H-windres -DREVISION=0 -O COFF simres.rc build/win64/simres.o
+$H-windres --preprocessor=$H-g++ --preprocessor-arg=-E --preprocessor-arg=-xc --preprocessor-arg=-DRC_INVOKED -DREVISION=0 -O COFF simres.rc build/win64/simres.o
 make CFG=win64 -j4
 $H-strip -o build/win64/sim-WinGDI-OTRP-TID.exe build/win64/sim.exe
 echo "=> build/win64/sim-WinGDI-OTRP-TID.exe"
