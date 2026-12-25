@@ -1856,9 +1856,10 @@ void visual_fx_t::display_reflections(karte_t *welt, scr_coord_val lt_x, scr_coo
 				int depth = 0;
 				for(  uint i = 0;  i < lengthof(below)  &&  !near_surface;  i++  ) {
 					const grund_t *other = welt->lookup_kartenboden( k + koord( below[i][0], below[i][1] ) );
-					if(  other  &&  get_surface( other ) != 0  &&  other->get_hoehe() <= gr->get_hoehe()  ) {
+					if(  other  &&  get_surface( other ) != 0  &&  other->get_hoehe() <= gr->get_hoehe() + 1  ) {
+						// beaches start below the water level
 						near_surface = true;
-						depth = tile_raster_scale_y( (gr->get_hoehe() - other->get_hoehe()) * TILE_HEIGHT_STEP, raster );
+						depth = tile_raster_scale_y( max( 0, gr->get_hoehe() - other->get_hoehe() ) * TILE_HEIGHT_STEP, raster );
 					}
 				}
 				if(  !near_surface  ) {
