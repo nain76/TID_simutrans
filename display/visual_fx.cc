@@ -559,6 +559,41 @@ static void build_shape(shadow_shape_t &shape, shape_type_t type, const image_id
 		}
 	}
 	else {
+		// Many buildings are smaller than their tile, i.e. surrounded by a yard or a pavement. Thus estimate the
+		// ground area covered by the high part from the corners of its roof, assuming that it is centered on the tile.
+		// Otherwise its shadow would be cut off vertically.
+		float left_x = 0.0f, right_x = 0.0f, left_y = 0.0f, right_y = 0.0f, high = 0.0f;
+		if(  type == SHAPE_BUILDING  ) {
+			for(  int step = 0;  step < 2;  step++  ) {
+				for(  size_t col = 0;  col < o.col_top.size();  col++  ) {
+					const float x = (o.x_min + (int)col + 0.5f) * scale;
+					if(  x < 0.0f  ||  x >= raster  ||  o.col_top[col] >= o.col_bottom[col]  ) {
+						continue;
+					}
+					const float height = raster * 0.75f - (raster / 2 - fabsf( x - raster / 2 )) * 0.5f - o.col_top[col] * scale;
+					if(  step == 0  ) {
+						high = fmaxf( high, height * 0.5f );
+					}
+					else if(  height >= high  ) {
+						if(  right_x == 0.0f  ) {
+							left_x = x - 0.5f * scale;
+							left_y = o.col_top[col] * scale;
+						}
+						right_x = x + 0.5f * scale;
+						right_y = o.col_top[col] * scale;
+					}
+				}
+			}
+			// more is not possible for a rectangle; probably there is something on the roof
+			if(  fabsf( left_y - right_y ) > (right_x - left_x) * 0.5f  ) {
+				left_y = right_y = (left_y + right_y) * 0.5f;
+			}
+			// move from the roof to the ground
+			const float roof_height = raster * 0.75f - (left_y + right_y) * 0.5f;
+			left_y += roof_height;
+			right_y += roof_height;
+		}
+
 		const int x_from = (int)floorf( o.x_min * scale );
 		const int x_to = (int)ceilf( (o.x_min + (int)o.col_top.size()) * scale );
 		for(  int x = x_from;  x < x_to;  x++  ) {
@@ -579,8 +614,14 @@ static void build_shape(shadow_shape_t &shape, shape_type_t type, const image_id
 			else if(  x >= 0  &&  x < raster  ) {
 				// Whatever is above the far edge of the tile must be higher than the ground
 				const float half_depth = (raster / 2 - fabsf( x + 0.5f - raster / 2 )) * 0.5f;
-				const float back = raster * 0.75f - half_depth;
-				const float front = fminf( raster * 0.75f + half_depth, fmaxf( y1, back + 1.0f ) );
+				float back = raster * 0.75f - half_depth;
+				float front = fminf( raster * 0.75f + half_depth, fmaxf( y1, back + 1.0f ) );
+				if(  back - y0 >= high  &&  x >= left_x  &&  x < right_x  ) {
+					const float from_left = (x + 0.5f - left_x) * 0.5f;
+					const float from_right = (right_x - x - 0.5f) * 0.5f;
+					back = fmaxf( back, fmaxf( left_y - from_left, right_y - from_right ) );
+					front = fmaxf( back + 1.0f, fminf( front, fminf( left_y + from_left, right_y + from_right ) ) );
+				}
 				const float height = back - y0;
 				if(  height > raster * 0.05f  ) {
 					builder.sweep( x, back, front, fminf( height, max_height ) );
@@ -695,6 +736,27 @@ static void cast_object(const obj_t *obj, scr_coord_val x, scr_coord_val y, cons
 }
 
 
+// The background outside of the map is not redrawn each frame. Hence not even the soft border of a shadow
+// may touch it, or it would become darker with each frame.
+#define NO_SHADOW (0x80)
+
+/// Removes the shadows from a tile at this position; includes everything up to @p up pixels above of it.
+/// The area is enlarged by @p border pixels and set to @p value.
+static void clear_tile(scr_coord_val xpos, scr_coord_val ypos, int up, int border, uint8 value, const clip_dimension &clip)
+{
+	const int center = ypos + (raster * 3) / 4;
+	for(  int y = max( center - raster / 4 - up, clip.y );  y < min( center + raster / 4, clip.yy );  y++  ) {
+		const int dy = y >= center ? y - center : max( 0, center - up - y );
+		const int half_width = raster / 2 - 2 * dy + border;
+		const int x0 = max( xpos + raster / 2 - half_width, clip.x );
+		const int x1 = min( xpos + raster / 2 + half_width, clip.xx );
+		if(  x0 < x1  ) {
+			memset( &raw_mask[(size_t)y * canvas_w + x0], value, x1 - x0 );
+		}
+	}
+}
+
+
 static void apply_shadows(const clip_dimension &clip  CLIP_NUM_DEF)
 {
 	std::vector<uint8> &opacity = opacity_mask[current_mask];
@@ -725,7 +787,7 @@ static void apply_shadows(const clip_dimension &clip  CLIP_NUM_DEF)
 			for(  int i = x;  i < end;  i++  ) {
 				const uint8 left = m[ i > 0 ? i - 1 : i ];
 				const uint8 right = m[ i < width - 1 ? i + 1 : i ];
-				o[i] = lookup[ m[i] * 4 + left + right + up[i] + down[i] ];
+				o[i] = m[i] & NO_SHADOW ? 0 : lookup[ m[i] * 4 + (left & 1) + (right & 1) + (up[i] & 1) + (down[i] & 1) ];
 			}
 			visual_fx_t::shade_pixels( canvas + line + x, line + x, len );
 		}
@@ -784,57 +846,90 @@ void visual_fx_t::display_shadows(karte_t *welt, scr_coord_val lt_x, scr_coord_v
 	const int margin = MARGIN_TILES * raster;
 	const koord cursor_pos = welt->get_zeiger() ? welt->get_zeiger()->get_pos().get_2d() : koord(-1000, -1000);
 
-	for(  int y = y_min - 8;  y < y_max + 8;  y++  ) {
-		const int ypos = y * (raster / 4) + const_y_off;
+	// First bridges and elevated ways, which do not cast shadows on their own ramps, then everything else.
+	std::vector<scr_coord> ramps, outside;
+	std::vector<int> outside_up;
+	for(  int pass = 0;  pass < 2;  pass++  ) {
+		const bool decks = pass == 0;
 
-		for(  int x = -2 - 2 * MARGIN_TILES - ((y + dpy_width) & 1);  x * (raster / 2) + const_x_off < lt_x + w + margin;  x += 2  ) {
-			const int xpos = x * (raster / 2) + const_x_off;
-			if(  xpos + raster <= lt_x - margin  ) {
-				continue;
-			}
-			const koord k( ((y + x) >> 1) + i_off, ((y - x) >> 1) + j_off );
-			const planquadrat_t *plan = welt->access( k );
-			const grund_t *kb = plan ? plan->get_kartenboden() : NULL;
-			if(  kb == NULL  ) {
-				continue;
-			}
-			const int yypos = ypos - tile_raster_scale_y( kb->get_hoehe() * TILE_HEIGHT_STEP, raster );
-			if(  yypos - 2 * raster >= clip.yy  ||  yypos + 3 * raster <= clip.y  ) {
-				continue;
-			}
-			if(  env_t::hide_under_cursor  &&  shortest_distance( k, cursor_pos ) <= env_t::cursor_hide_range  ) {
-				continue;
-			}
+		for(  int y = y_min - 8;  y < y_max + 8;  y++  ) {
+			const int ypos = y * (raster / 4) + const_y_off;
 
-			for(  uint8 i = 0;  i < kb->get_top();  i++  ) {
-				cast_object( kb->obj_bei(i), xpos, yypos, clip, FX_THREAD );
-			}
-
-			// bridges and elevated ways
-			for(  uint b = 1;  b < plan->get_boden_count();  b++  ) {
-				const grund_t *gr = plan->get_boden_bei( b );
-				const int levels = gr->get_hoehe() - kb->get_hoehe();
-				if(  levels <= 0  ||  gr->ist_tunnel()  ) {
+			for(  int x = -2 - 2 * MARGIN_TILES - ((y + dpy_width) & 1);  x * (raster / 2) + const_x_off < lt_x + w + margin;  x += 2  ) {
+				const int xpos = x * (raster / 2) + const_x_off;
+				if(  xpos + raster <= lt_x - margin  ) {
 					continue;
 				}
-				const int height = tile_raster_scale_y( levels * TILE_HEIGHT_STEP, raster );
-				const float height_cap = fminf( (float)height, fminf( MAX_SHADOW_X * raster / fmaxf( fabsf(sun_kx), 0.01f ), MAX_SHADOW_Y * raster / fmaxf( fabsf(sun_ky), 0.01f ) ) );
-				const int bx = xpos + (int)(sun_kx * height_cap);
-				const int by = yypos + (int)(sun_ky * height_cap);
-				for(  uint8 i = 0;  i < gr->get_top();  i++  ) {
-					const obj_t *obj = gr->obj_bei( i );
-					const image_id image = obj->get_image();
-					if(  obj->get_typ() == obj_t::way  ||  obj->get_typ() == obj_t::bruecke  ) {
-						if(  image != IMG_EMPTY  ) {
-							cast_shadow( SHAPE_FLAT, &image, 1, bx, by, clip, FX_THREAD );
+				const koord k( ((y + x) >> 1) + i_off, ((y - x) >> 1) + j_off );
+				const planquadrat_t *plan = welt->access( k );
+				const grund_t *kb = plan ? plan->get_kartenboden() : NULL;
+				if(  kb == NULL  ) {
+					if(  decks  ) {
+						// there is no ground outside of the map; assume it on the level of the border
+						const koord border( max( 0, min( k.x, welt->get_size().x - 1 ) ), max( 0, min( k.y, welt->get_size().y - 1 ) ) );
+						const grund_t *gr = welt->lookup_kartenboden( border );
+						if(  gr  ) {
+							outside.push_back( scr_coord( xpos, ypos - tile_raster_scale_y( gr->get_hoehe() * TILE_HEIGHT_STEP, raster ) ) );
+							// behind the map is nothing else above
+							outside_up.push_back( k.x < 0  ||  k.y < 0 ? raster : 0 );
 						}
 					}
-					else if(  obj->get_typ() == obj_t::gebaeude  ) {
-						cast_object( obj, bx, by, clip, FX_THREAD );
+					continue;
+				}
+				const int yypos = ypos - tile_raster_scale_y( kb->get_hoehe() * TILE_HEIGHT_STEP, raster );
+				if(  yypos - 2 * raster >= clip.yy  ||  yypos + 3 * raster <= clip.y  ) {
+					continue;
+				}
+				if(  env_t::hide_under_cursor  &&  shortest_distance( k, cursor_pos ) <= env_t::cursor_hide_range  ) {
+					continue;
+				}
+
+				if(  !decks  ) {
+					for(  uint8 i = 0;  i < kb->get_top();  i++  ) {
+						cast_object( kb->obj_bei(i), xpos, yypos, clip, FX_THREAD );
+					}
+					continue;
+				}
+
+				if(  kb->ist_bruecke()  ) {
+					ramps.push_back( scr_coord( xpos, yypos ) );
+				}
+
+				// bridges and elevated ways
+				for(  uint b = 1;  b < plan->get_boden_count();  b++  ) {
+					const grund_t *gr = plan->get_boden_bei( b );
+					const int levels = gr->get_hoehe() - kb->get_hoehe();
+					if(  levels <= 0  ||  gr->ist_tunnel()  ) {
+						continue;
+					}
+					const int height = tile_raster_scale_y( levels * TILE_HEIGHT_STEP, raster );
+					const float height_cap = fminf( (float)height, fminf( MAX_SHADOW_X * raster / fmaxf( fabsf(sun_kx), 0.01f ), MAX_SHADOW_Y * raster / fmaxf( fabsf(sun_ky), 0.01f ) ) );
+					const int bx = xpos + (int)(sun_kx * height_cap);
+					const int by = yypos + (int)(sun_ky * height_cap);
+					for(  uint8 i = 0;  i < gr->get_top();  i++  ) {
+						const obj_t *obj = gr->obj_bei( i );
+						const image_id image = obj->get_image();
+						if(  obj->get_typ() == obj_t::way  ||  obj->get_typ() == obj_t::bruecke  ) {
+							if(  image != IMG_EMPTY  ) {
+								cast_shadow( SHAPE_FLAT, &image, 1, bx, by, clip, FX_THREAD );
+							}
+						}
+						else if(  obj->get_typ() == obj_t::gebaeude  ) {
+							cast_object( obj, bx, by, clip, FX_THREAD );
+						}
 					}
 				}
 			}
 		}
+
+		if(  decks  ) {
+			for(  size_t i = 0;  i < ramps.size();  i++  ) {
+				clear_tile( ramps[i].x, ramps[i].y, tile_raster_scale_y( 2 * TILE_HEIGHT_STEP, raster ), 0, 0, clip );
+			}
+		}
+	}
+	for(  size_t i = 0;  i < outside.size();  i++  ) {
+		clear_tile( outside[i].x, outside[i].y, outside_up[i], 2, NO_SHADOW, clip );
 	}
 
 	apply_shadows( clip  CLIP_NUM_PAR );
