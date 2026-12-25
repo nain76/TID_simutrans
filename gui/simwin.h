@@ -137,7 +137,8 @@ enum magic_numbers {
 	magic_wayobj_edit   = magic_way_edit      + 256,
 	magic_halt_edit     = magic_wayobj_edit   + 256,
 	magic_roadsign_edit = magic_halt_edit     + 256,
-	magic_max           = magic_roadsign_edit + 256
+	magic_photo_mode    = magic_roadsign_edit + 256,
+	magic_max
 };
 
 // Holding time for auto-closing windows

@@ -176,6 +176,7 @@ target_sources(simutrans PRIVATE
 		gui/optionen.cc
 		gui/pakselector.cc
 		gui/pakinstaller.cc
+		gui/photo_mode.cc
 		gui/password_frame.cc
 		gui/player_frame_t.cc
 		gui/privatesign_info.cc

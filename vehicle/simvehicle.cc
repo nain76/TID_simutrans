@@ -29,6 +29,7 @@
 #include "../simhalt.h"
 #include "../simsound.h"
 
+#include "../display/visual_fx.h"
 #include "../display/simimg.h"
 #include "../simmesg.h"
 #include "../simcolor.h"
@@ -2107,7 +2108,7 @@ void vehicle_t::display_overlay(int xpos, int ypos) const
 #else
 void vehicle_t::display_after(int xpos, int ypos, bool is_global) const
 {
-	if(  !is_global  ||  !cnv  )  {
+	if(  !is_global  ||  !cnv  ||  visual_fx_t::is_ui_hidden()  )  {
 #endif
 		return;
 	}

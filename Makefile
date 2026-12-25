@@ -474,6 +474,7 @@ SOURCES += gui/optionen.cc
 SOURCES += gui/overtaking_mode.cc
 SOURCES += gui/pakselector.cc
 SOURCES += gui/pakinstaller.cc
+SOURCES += gui/photo_mode.cc
 SOURCES += gui/password_frame.cc
 SOURCES += gui/player_frame_t.cc
 SOURCES += gui/player_merge_frame.cc

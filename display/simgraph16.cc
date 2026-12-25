@@ -1004,7 +1004,12 @@ static inline void mark_tile_dirty(const int x, const int y)
 #if 0
 	assert(bit / 8 < tile_buffer_length);
 #endif
+#if defined(MULTI_THREAD)  &&  defined(__GNUC__)
+	// 32 tiles share one word, i.e. several threads may change it at the same time
+	__atomic_fetch_or( &tile_dirty[bit >> 5], 1u << (bit & 31), __ATOMIC_RELAXED );
+#else
 	tile_dirty[bit >> 5] |= 1 << (bit & 31);
+#endif
 }
 
 
@@ -1034,7 +1039,12 @@ static void mark_rect_dirty_nc(scr_coord_val x1, scr_coord_val y1, scr_coord_val
 		int bit = y1 * tile_buffer_per_line + x1;
 		const int end = bit + x2 - x1;
 		do {
+#if defined(MULTI_THREAD)  &&  defined(__GNUC__)
+			// 32 tiles share one word, i.e. several threads may change it at the same time
+			__atomic_fetch_or( &tile_dirty[bit >> 5], 1u << (bit & 31), __ATOMIC_RELAXED );
+#else
 			tile_dirty[bit >> 5] |= 1 << (bit & 31);
+#endif
 		} while(  ++bit <= end  );
 	}
 }
@@ -2304,6 +2314,12 @@ const PIXVAL *display_get_base_image_data(image_id image)
 PIXVAL *display_get_framebuffer()
 {
 	return textur;
+}
+
+
+scr_coord_val display_get_framebuffer_pitch()
+{
+	return disp_width;
 }
 
 

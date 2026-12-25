@@ -23,6 +23,9 @@
 #include "../obj/baum.h"
 #include "../obj/simobj.h"
 #include "../obj/zeiger.h"
+#include "../simcity.h"
+#include "../simplan.h"
+#include "../vehicle/simvehicle.h"
 #include "../boden/wege/weg.h"
 #include "../sys/simsys.h"
 #ifdef MULTI_THREAD
@@ -39,6 +42,8 @@ bool visual_fx_t::morning_mist = false;
 bool visual_fx_t::particles = false;
 bool visual_fx_t::reflections = false;
 bool visual_fx_t::light_shafts = false;
+bool visual_fx_t::lights = false;
+sint32 visual_fx_t::fireworks = visual_fx_t::FIREWORKS_OFF;
 sint32 visual_fx_t::rain = visual_fx_t::RAIN_OFF;
 sint32 visual_fx_t::picture_style = visual_fx_t::STYLE_NONE;
 sint32 visual_fx_t::shadow_strength = 40;
@@ -49,6 +54,11 @@ bool visual_fx_t::overlay_on = false;
 bool visual_fx_t::glow_on = false;
 bool visual_fx_t::reflections_on = false;
 bool visual_fx_t::style_on = false;
+bool visual_fx_t::lights_on = false;
+bool visual_fx_t::fireworks_on = false;
+bool visual_fx_t::ui_hidden = false;
+bool visual_fx_t::photo_requested = false;
+uint32 visual_fx_t::settings_revision = 0;
 
 
 static std::string get_settings_path()
@@ -74,6 +84,8 @@ void visual_fx_t::load_settings()
 	particles       = contents.get_int("seasonal_particles", particles) != 0;
 	reflections     = contents.get_int("reflections", reflections) != 0;
 	light_shafts    = contents.get_int("light_shafts", light_shafts) != 0;
+	lights          = contents.get_int("lights", lights) != 0;
+	fireworks       = contents.get_int_clamped("fireworks", fireworks, 0, MAX_FIREWORKS_MODES - 1);
 	rain            = contents.get_int_clamped("rain", rain, 0, MAX_RAIN_MODES - 1);
 	picture_style   = contents.get_int_clamped("picture_style", picture_style, 0, MAX_PICTURE_STYLES - 1);
 	shadow_strength = contents.get_int_clamped("shadow_strength", shadow_strength, MIN_SHADOW_STRENGTH, MAX_SHADOW_STRENGTH);
@@ -100,11 +112,57 @@ void visual_fx_t::save_settings()
 	fprintf(file, "seasonal_particles=%d\n", particles);
 	fprintf(file, "reflections=%d\n", reflections);
 	fprintf(file, "light_shafts=%d\n", light_shafts);
+	fprintf(file, "lights=%d\n", lights);
+	fprintf(file, "# 0: off, 1: in summer, 2: always\nfireworks=%d\n", (int)fireworks);
 	fprintf(file, "# 0: off, 1: sometimes, 2: always\nrain=%d\n", (int)rain);
 	fprintf(file, "# 0: normal, 1: vivid, 2: film, 3: miniature, 4: sepia\npicture_style=%d\n", (int)picture_style);
 	fprintf(file, "shadow_strength=%d\n", (int)shadow_strength);
 	fprintf(file, "light_hour=%d\n", (int)fixed_hour);
 	fclose(file);
+}
+
+
+visual_fx_t::settings_t visual_fx_t::get_settings()
+{
+	const settings_t s = { time_tint, shadows, water_sparkle, night_glow, cloud_shadows, morning_mist, particles, reflections, light_shafts, lights,
+		rain, fireworks, picture_style, shadow_strength, fixed_hour };
+	return s;
+}
+
+
+void visual_fx_t::set_settings(const settings_t &s)
+{
+	time_tint = s.time_tint;
+	shadows = s.shadows;
+	water_sparkle = s.water_sparkle;
+	night_glow = s.night_glow;
+	cloud_shadows = s.cloud_shadows;
+	morning_mist = s.morning_mist;
+	particles = s.particles;
+	reflections = s.reflections;
+	light_shafts = s.light_shafts;
+	lights = s.lights;
+	rain = s.rain;
+	fireworks = s.fireworks;
+	picture_style = s.picture_style;
+	shadow_strength = s.shadow_strength;
+	fixed_hour = s.fixed_hour;
+	settings_revision++;
+}
+
+
+void visual_fx_t::hide_ui(bool yesno)
+{
+	ui_hidden = yesno;
+	photo_requested = false;
+	world()->set_dirty();
+}
+
+
+void visual_fx_t::request_photo()
+{
+	hide_ui( true );
+	photo_requested = true;
 }
 
 
@@ -115,6 +173,8 @@ void visual_fx_t::end_frame() {}
 void visual_fx_t::display_water(scr_coord_val, scr_coord_val, koord, bool  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::display_shadows(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::display_reflections(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
+void visual_fx_t::display_lights(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
+void visual_fx_t::display_lamps(const planquadrat_t *, scr_coord_val, scr_coord_val  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::display_overlay(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::shade_pixels(PIXVAL *, size_t, int) {}
 
@@ -1228,7 +1288,7 @@ static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  C
 			}
 			const size_t pos = (size_t)ny * nodes_w + nx0 + n;
 			// the last column of this thread is the first one of the next thread
-			if(  n < row_len - 1  ||  clip.xx >= canvas_w  ||  clip.xx % NODE != 0  ) {
+			if(  n < row_len - 1  ||  clip.xx >= display_get_width()  ||  clip.xx % NODE != 0  ) {
 				cloud[pos] = c1[n];
 				mist[pos] = m1[n];
 				beam[pos] = b1[n];
@@ -1794,6 +1854,511 @@ static void mirror_image(const image_id *img, int layers, sint8 player_nr, bool 
 }
 
 
+// ---------------------------------------------------------------- lights of vehicles and streets
+
+struct light_stamp_t {
+	int x, y, w, h; // position relative to the lamp
+	std::vector<uint8> a;
+};
+
+enum { STAMP_LAMP, STAMP_ROAD, STAMP_RAIL = STAMP_ROAD + 9, MAX_STAMPS = STAMP_RAIL + 9 };
+static light_stamp_t light_stamps[MAX_STAMPS];
+static int light_stamp_raster = -1;
+
+// brightness of the artificial light for each pixel of the ground, this frame and the last one
+static std::vector<uint8> light_map[2];
+static int current_light_map = 0;
+static float lamp_level = 0.0f;
+// factor (8.8 fixed point) for the ground in full light, and what is added to it
+static int light_factor[3];
+static int light_base[3];
+
+
+/// directions on the map, x is lower right and y is lower left on the screen
+static bool get_direction_vector(ribi_t::ribi dir, int &dx, int &dy)
+{
+	dx = ((dir & ribi_t::east)  != 0) - ((dir & ribi_t::west)  != 0);
+	dy = ((dir & ribi_t::south) != 0) - ((dir & ribi_t::north) != 0);
+	return dx != 0  ||  dy != 0;
+}
+
+
+static void build_light_stamps()
+{
+	light_stamp_raster = raster;
+	for(  int i = 0;  i < MAX_STAMPS;  i++  ) {
+		light_stamp_t &s = light_stamps[i];
+		const bool lamp = i == STAMP_LAMP;
+		const bool rail = i >= STAMP_RAIL;
+		const int dir = lamp ? 0 : (i - (rail ? STAMP_RAIL : STAMP_ROAD));
+		float dx = (float)(dir % 3 - 1), dy = (float)(dir / 3 - 1);
+		if(  !lamp  &&  dx == 0.0f  &&  dy == 0.0f  ) {
+			continue;
+		}
+		const float norm = sqrtf( dx * dx + dy * dy );
+		if(  !lamp  ) {
+			dx /= norm;
+			dy /= norm;
+		}
+		const float length = lamp ? 0.85f : (rail ? 2.6f : 1.35f); // tiles
+		s.w = (int)(2.0f * length * raster) + 1;
+		s.h = s.w / 2 + 1;
+		s.x = -s.w / 2;
+		s.y = -s.h / 2;
+		s.a.assign( (size_t)s.w * s.h, 0 );
+		for(  int y = 0;  y < s.h;  y++  ) {
+			for(  int x = 0;  x < s.w;  x++  ) {
+				const float sx = (x + s.x) / (float)raster, sy = (y + s.y) / (float)raster;
+				const float u = sx + 2.0f * sy, v = 2.0f * sy - sx;
+				float value;
+				if(  lamp  ) {
+					const float d = (u * u + v * v) / (length * length);
+					value = d < 1.0f ? 0.8f * (1.0f - d) * (1.0f - d) : 0.0f;
+				}
+				else {
+					const float along = u * dx + v * dy;
+					const float across = v * dx - u * dy;
+					const float width = (rail ? 0.13f : 0.11f) + along * 0.3f;
+					const float q = across / width;
+					value = along > 0.0f  &&  along < length  &&  q > -1.0f  &&  q < 1.0f
+						? ramp( along, 0.0f, 0.12f ) * powf( 1.0f - along / length, 1.4f ) * (1.0f - q * q) : 0.0f;
+				}
+				s.a[(size_t)y * s.w + x] = (uint8)(255.0f * value);
+			}
+		}
+	}
+}
+
+
+static void add_light(const light_stamp_t &s, int px, int py, const clip_dimension &clip)
+{
+	const int x0 = max( px + s.x, clip.x ), x1 = min( px + s.x + s.w, clip.xx );
+	const int y0 = max( py + s.y, clip.y ), y1 = min( py + s.y + s.h, clip.yy );
+	for(  int y = y0;  y < y1;  y++  ) {
+		const uint8 *src = &s.a[(size_t)(y - py - s.y) * s.w] - (px + s.x);
+		uint8 *dest = &light_map[current_light_map][(size_t)y * canvas_w];
+		for(  int x = x0;  x < x1;  x++  ) {
+			// overlapping lights add up, but are never brighter than full light
+			dest[x] = (uint8)(dest[x] + ((255 - dest[x]) * src[x]) / 255);
+		}
+	}
+}
+
+
+/// @returns true if there is a street lamp on this tile; its position is relative to the image of the tile
+static bool get_street_lamp(const grund_t *gr, int &x, int &y)
+{
+	if(  gr->ist_bruecke()  ||  gr->ist_tunnel()  ||  gr->get_grund_hang() != slope_t::flat  ) {
+		return false;
+	}
+	const weg_t *road = gr->get_weg( road_wt );
+	if(  road == NULL  ||  !road->hat_gehweg()  ) {
+		return false;
+	}
+	const koord k = gr->get_pos().get_2d();
+	const ribi_t::ribi ribi = road->get_ribi_unmasked();
+	const int side = ((k.x + k.y) >> 1) & 1 ? 1 : -1;
+	float u, v; // on the sidewalk
+	if(  ribi_t::is_straight( ribi )  ) {
+		if(  (k.x + k.y) & 1  ) {
+			return false;
+		}
+		const bool east_west = (ribi & ribi_t::eastwest) != 0;
+		u = east_west ? 0.0f : side * 0.4f;
+		v = east_west ? side * 0.4f : 0.0f;
+	}
+	else {
+		u = -0.4f;
+		v = 0.4f;
+	}
+	x = (int)(raster * (0.5f + (u - v) * 0.5f));
+	y = (int)(raster * (0.75f + (u + v) * 0.25f));
+	return true;
+}
+
+
+struct vehicle_light_t {
+	int dx, dy;            // direction on the map
+	int front_x, front_y;  // ends of the vehicle on the screen
+	int rear_x, rear_y;
+	bool head, tail, rail;
+};
+
+
+static bool get_vehicle_light(const obj_t *obj, int xpos, int ypos, vehicle_light_t &l)
+{
+	float length;
+	ribi_t::ribi dir;
+	switch(  obj->get_typ()  ) {
+		case obj_t::road_user:
+			l.head = l.tail = true;
+			l.rail = false;
+			length = 0.2f;
+			dir = static_cast<const vehicle_base_t *>( obj )->get_direction();
+			break;
+		case obj_t::road_vehicle:
+		case obj_t::rail_vehicle:
+		case obj_t::monorail_vehicle:
+		case obj_t::maglev_vehicle:
+		case obj_t::narrowgauge_vehicle: {
+			const vehicle_t *v = static_cast<const vehicle_t *>( obj );
+			l.head = v->is_leading();
+			l.tail = v->is_last();
+			if(  !l.head  &&  !l.tail  ) {
+				return false;
+			}
+			l.rail = obj->get_typ() != obj_t::road_vehicle;
+			length = v->get_desc()->get_length() / 16.0f;
+			dir = v->get_direction();
+			break;
+		}
+		default:
+			return false;
+	}
+	if(  obj->get_image() == IMG_EMPTY  ||  !get_direction_vector( dir, l.dx, l.dy )  ) {
+		return false;
+	}
+	int x = xpos, y = ypos;
+	obj->add_display_offset( x, y, raster );
+	x += raster / 2;
+	y += (raster * 3) / 4;
+	const float half = length * 0.5f / sqrtf( (float)(l.dx * l.dx + l.dy * l.dy) );
+	int ex = (int)(raster * half * (l.dx - l.dy) * 0.5f);
+	int ey = (int)(raster * half * (l.dx + l.dy) * 0.25f);
+	// Many vehicles are shorter than their nominal length: get the ends from the image
+	scr_coord_val ix, iy, iw, ih;
+	if(  l.dx != l.dy  &&  display_get_current_image_data( obj->get_image(), obj->get_owner_nr(), &ix, &iy, &iw, &ih ) != NULL  ) {
+		const bool sideways = l.dx == -l.dy;
+		const int extent = max( 1, iw / 2 - (sideways ? 1 : (int)(raster * (l.rail ? 0.045f : 0.035f))) );
+		x += ix + iw / 2 - raster / 2;
+		const int bottom = y - (raster * 3) / 4 + iy + ih;
+		ex = l.dx - l.dy > 0 ? extent : -extent;
+		ey = sideways ? 0 : (l.dx + l.dy > 0 ? extent / 2 : -extent / 2);
+		y = bottom - (int)(raster * 0.025f) - abs( ey );
+	}
+	l.front_x = x + ex;
+	l.front_y = y + ey;
+	l.rear_x = x - ex;
+	l.rear_y = y - ey;
+	return true;
+}
+
+
+void visual_fx_t::display_lights(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF)
+{
+	clip_dimension clip = display_get_clip_wh( CLIP_NUM_VAR );
+	clip.x  = max( clip.x, 0 );
+	clip.y  = max( clip.y, 0 );
+	clip.xx = min( clip.xx, canvas_w );
+	clip.yy = min( clip.yy, canvas_h );
+	if(  clip.x >= clip.xx  ||  clip.y >= clip.yy  ) {
+		return;
+	}
+	std::vector<uint8> &map = light_map[current_light_map];
+	const std::vector<uint8> &last = light_map[current_light_map ^ 1];
+	for(  int y = clip.y;  y < clip.yy;  y++  ) {
+		memset( &map[(size_t)y * canvas_w + clip.x], 0, clip.xx - clip.x );
+	}
+
+	const viewport_t *viewport = welt->get_viewport();
+	const int i_off = viewport->get_world_position().x + viewport->get_viewport_ij_offset().x;
+	const int j_off = viewport->get_world_position().y + viewport->get_viewport_ij_offset().y;
+	const int dpy_width = display_get_width() / raster + 2;
+
+	for(  int y = y_min - 12;  y < y_max + 12;  y++  ) {
+		const int ypos = y * (raster / 4) + viewport->get_y_off();
+		for(  int x = -6 - ((y + dpy_width) & 1);  x * (raster / 2) + viewport->get_x_off() < lt_x + w + 3 * raster;  x += 2  ) {
+			const int xpos = x * (raster / 2) + viewport->get_x_off();
+			if(  xpos + 4 * raster <= lt_x  ) {
+				continue;
+			}
+			const koord k( ((y + x) >> 1) + i_off, ((y - x) >> 1) + j_off );
+			const grund_t *gr = welt->lookup_kartenboden( k );
+			if(  gr == NULL  ||  !gr->hat_wege()  ||  gr->ist_tunnel()  ) {
+				continue;
+			}
+			const int yypos = ypos - tile_raster_scale_y( gr->get_hoehe() * TILE_HEIGHT_STEP, raster );
+			if(  yypos - 2 * raster >= clip.yy  ||  yypos + 3 * raster <= clip.y  ) {
+				continue;
+			}
+			int lx, ly;
+			if(  get_street_lamp( gr, lx, ly )  ) {
+				add_light( light_stamps[STAMP_LAMP], xpos + lx, yypos + ly, clip );
+			}
+			for(  uint8 i = 0;  i < gr->get_top();  i++  ) {
+				vehicle_light_t l;
+				if(  get_vehicle_light( gr->obj_bei( i ), xpos, yypos, l )  &&  l.head  ) {
+					add_light( light_stamps[(l.rail ? STAMP_RAIL : STAMP_ROAD) + (l.dy + 1) * 3 + l.dx + 1], l.front_x, l.front_y, clip );
+				}
+			}
+		}
+	}
+
+	static const uint8 bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+	const bool green6 = display_get_green_bits() == 6;
+	const int red_shift = green6 ? 11 : 10;
+	const int green_max = green6 ? 63 : 31;
+	const int cell = 16;
+	for(  int y = clip.y;  y < clip.yy;  y = (y / cell + 1) * cell  ) {
+		const int y_end = min( (y / cell + 1) * cell, clip.yy );
+		for(  int x = clip.x;  x < clip.xx;  x = (x / cell + 1) * cell  ) {
+			const int x_end = min( (x / cell + 1) * cell, clip.xx );
+			bool changed = false;
+			for(  int row = y;  row < y_end;  row++  ) {
+				const uint8 *m = &map[(size_t)row * canvas_w];
+				changed |= memcmp( m + x, &last[(size_t)row * canvas_w + x], x_end - x ) != 0;
+				PIXVAL *p = canvas + (size_t)row * canvas_w;
+				for(  int col = x;  col < x_end;  col++  ) {
+					if(  m[col] < 3  ) {
+						continue;
+					}
+					const int level = m[col];
+					const int dither = bayer[row & 3][col & 3] * 16;
+					const int r = (p[col] >> red_shift) & 0x1F, g = (p[col] >> 5) & green_max, b = p[col] & 0x1F;
+					const int nr = (r * (256 * 255 + light_factor[0] * level) + light_base[0] * level + dither * 255) / (256 * 255);
+					const int ng = (g * (256 * 255 + light_factor[1] * level) + light_base[1] * level * (green6 ? 2 : 1) + dither * 255) / (256 * 255);
+					const int nb = (b * (256 * 255 + light_factor[2] * level) + light_base[2] * level + dither * 255) / (256 * 255);
+					p[col] = (PIXVAL)((min( nr, 31 ) << red_shift) | (min( ng, green_max ) << 5) | min( nb, 31 ));
+				}
+			}
+			if(  changed  ) {
+				mark_rect_dirty_clip( x, y, x_end - 1, y_end - 1  CLIP_NUM_PAR );
+			}
+		}
+	}
+}
+
+
+/// bright spot with a soft halo
+static void display_lamp(int x, int y, uint32 color, int size, float strength, const clip_dimension &clip  CLIP_NUM_DEF)
+{
+	const int halo = size + max( 1, raster / 40 );
+	for(  int dy = -halo;  dy <= halo;  dy++  ) {
+		for(  int dx = -halo;  dx <= halo;  dx++  ) {
+			const float d = sqrtf( (float)(dx * dx + dy * dy) ) / (halo + 0.5f);
+			if(  d < 1.0f  ) {
+				blend_pixel( x + dx, y + dy, color, (int)(strength * 16.0f * (1.0f - d)), clip );
+			}
+		}
+	}
+	for(  int dy = 0;  dy < size;  dy++  ) {
+		for(  int dx = 0;  dx < size;  dx++  ) {
+			blend_pixel( x + dx, y + dy, color, (int)(strength * 32.0f), clip );
+		}
+	}
+	mark_rect_dirty_clip( x - halo, y - halo, x + halo, y + halo  CLIP_NUM_PAR );
+}
+
+
+void visual_fx_t::display_lamps(const planquadrat_t *plan, scr_coord_val xpos, scr_coord_val ypos  CLIP_NUM_DEF)
+{
+	const grund_t *ground = plan->get_kartenboden();
+	if(  plan->get_boden_count() == 1  &&  !ground->hat_wege()  ) {
+		return;
+	}
+	clip_dimension clip = display_get_clip_wh( CLIP_NUM_VAR );
+	clip.x  = max( clip.x, 0 );
+	clip.y  = max( clip.y, 0 );
+	clip.xx = min( clip.xx, canvas_w );
+	clip.yy = min( clip.yy, canvas_h );
+
+	const int size = max( 1, (raster + 16) / 64 );
+	const uint32 white = spread( get_system_color( 255, 250, 225 ) );
+
+	for(  uint n = 0;  n < plan->get_boden_count();  n++  ) {
+		const grund_t *gr = plan->get_boden_bei( n );
+		if(  gr->ist_tunnel()  ) {
+			continue;
+		}
+		const int yypos = ypos - tile_raster_scale_y( (gr->get_hoehe() - ground->get_hoehe()) * TILE_HEIGHT_STEP, raster );
+		for(  uint8 i = 0;  i < gr->get_top();  i++  ) {
+			vehicle_light_t l;
+			if(  !get_vehicle_light( gr->obj_bei( i ), xpos, yypos, l )  ) {
+				continue;
+			}
+			// lamps on the other side of the vehicle are hidden
+			const int towards = l.dx + l.dy;
+			const bool show_head = l.head  &&  towards >= 0;
+			const bool show_tail = l.tail  &&  towards <= 0;
+			const int height = (int)(raster * (l.rail ? 0.075f : 0.035f));
+			// distance of the lamps to the middle of the vehicle
+			const float side = towards == 0 ? 0.0f : (l.rail ? 0.05f : 0.035f);
+			const int sx = (int)(raster * side * (l.dx + l.dy) * 0.5f + (towards > 0 ? 0.5f : -0.5f));
+			const int sy = (int)(raster * side * (l.dy - l.dx) * 0.25f);
+			for(  int s = towards == 0 ? 1 : -1;  s <= 1;  s += 2  ) {
+				if(  show_head  ) {
+					display_lamp( l.front_x + s * sx, l.front_y - height - s * sy, white, size, lamp_level, clip  CLIP_NUM_PAR );
+				}
+				if(  show_tail  ) {
+					display_lamp( l.rear_x + s * sx, l.rear_y - height - s * sy, spread( get_system_color( 255, 40, 25 ) ), size, lamp_level * 0.9f, clip  CLIP_NUM_PAR );
+				}
+			}
+		}
+	}
+
+	int lx, ly;
+	if(  raster >= 32  &&  get_street_lamp( ground, lx, ly )  ) {
+		const int x = xpos + lx, y = ypos + ly;
+		const int height = (int)(raster * 0.24f);
+		const uint32 post = lit_color( 90, 92, 98 );
+		for(  int i = 0;  i < height;  i++  ) {
+			blend_pixel( x, y - i, post, (int)(lamp_level * 26.0f), clip );
+		}
+		display_lamp( x, y - height, spread( get_system_color( 255, 226, 160 ) ), size, lamp_level, clip  CLIP_NUM_PAR );
+	}
+}
+
+
+// ---------------------------------------------------------------- fireworks
+
+struct firework_site_t {
+	int x, y; // on the ground, screen coordinates
+	uint32 seed;
+	int launchers;
+};
+static std::vector<firework_site_t> firework_sites;
+
+static const uint32 FIREWORK_RISE = 1100, FIREWORK_BURN = 2300, FIREWORK_PERIOD = 1700; // ms
+
+
+/**
+ * Draws all shells, which are in the air. Like everything else they depend only on the time.
+ * @param mirror draw the reflections on the water instead
+ */
+static void display_fireworks(bool mirror, const clip_dimension &clip  CLIP_NUM_DEF)
+{
+	static const uint8 colors[8][3] = { {255,90,70}, {255,200,80}, {110,255,130}, {100,170,255}, {225,120,255}, {255,140,200}, {255,245,215}, {90,240,240} };
+	const int size = max( 1, (raster + 32) / 48 );
+	std::vector<PIXVAL> *result = mirror ? &mirrored[current_mirrored] : NULL;
+
+	for(  uint i = 0;  i < firework_sites.size();  i++  ) {
+		const firework_site_t &site = firework_sites[i];
+		for(  int launcher = 0;  launcher < site.launchers;  launcher++  ) {
+			const uint32 launcher_seed = hash_int( site.seed + launcher * 7919 );
+			const uint32 time = particle_time + (launcher_seed & 0xFFFF);
+			for(  uint32 back = 0;  back <= (FIREWORK_RISE + FIREWORK_BURN) / FIREWORK_PERIOD;  back++  ) {
+				const uint32 shot = time / FIREWORK_PERIOD;
+				if(  back > shot  ) {
+					continue;
+				}
+				const uint32 age = time % FIREWORK_PERIOD + back * FIREWORK_PERIOD;
+				const uint32 h1 = hash_int( launcher_seed + (shot - back) * 31 );
+				const uint32 h2 = hash_int( h1 + 1 );
+				if(  age >= FIREWORK_RISE + FIREWORK_BURN  ||  (h1 & 7) == 0  ) {
+					continue; // short breaks now and then
+				}
+				const float radius = raster * (1.2f + ((h1 >> 8) & 0xFF) / 255.0f * 0.9f);
+				const float height = raster * (3.0f + ((h1 >> 16) & 0xFF) / 255.0f * 1.5f);
+				const int cx = site.x + (int)(raster * ((h2 & 0xFF) / 255.0f - 0.5f) * 5.0f);
+				const int ground = site.y + (int)(raster * (((h2 >> 8) & 0xFF) / 255.0f - 0.5f) * 1.5f);
+				if(  cx + 2 * radius < clip.x  ||  cx - 2 * radius >= clip.xx
+					||  (mirror ? ground >= clip.yy  ||  ground + height + 2 * radius < clip.y : ground < clip.y  ||  ground - height - 2 * radius >= clip.yy)  ) {
+					continue;
+				}
+
+				int x_min = 32000, x_max = -32000, y_min = 32000, y_max = -32000;
+				// dx, dy: position relative to the ground, dy is the height
+				const auto spark = [&](float dx, float dy, uint32 color, int alpha, int s) {
+					const int x = cx + (int)dx;
+					const int y = mirror ? ground + (int)dy : ground - (int)dy;
+					for(  int py = y;  py < y + s;  py++  ) {
+						for(  int px = x;  px < x + s;  px++  ) {
+							if(  !mirror  ) {
+								blend_pixel( px, py, color, alpha, clip );
+							}
+							else if(  px >= clip.x  &&  px < clip.xx  &&  py >= clip.y  &&  py < clip.yy  ) {
+								const size_t pos = (size_t)py * canvas_w + px;
+								const int a = (alpha * (surface[pos] & 0x7F)) >> 5;
+								if(  a > 0  ) {
+									blend_pixel( px, py, color, a, clip );
+									(*result)[pos] = canvas[pos] != 0 ? canvas[pos] : 1;
+								}
+							}
+						}
+					}
+					x_min = min( x_min, x );
+					x_max = max( x_max, x + s );
+					y_min = min( y_min, y );
+					y_max = max( y_max, y + s );
+				};
+
+				if(  age < FIREWORK_RISE  ) {
+					const uint32 color = spread( get_system_color( 255, 214, 150 ) );
+					for(  int k = 0;  k < 9;  k++  ) {
+						const float t = age / (float)FIREWORK_RISE - k * 0.014f;
+						if(  t > 0.0f  ) {
+							spark( sinf( t * 9.0f + h1 ) * raster * 0.015f, height * (1.0f - (1.0f - t) * (1.0f - t)), color, 30 - 3 * k, k < 2 ? size : 1 );
+						}
+					}
+				}
+				else {
+					const float t = (age - FIREWORK_RISE) / (float)FIREWORK_BURN;
+					const int type = (h2 >> 16) & 3; // sphere, two colours, willow, ring
+					const bool willow = type == 2, ring = type == 3;
+					const uint8 *c1 = willow ? colors[1] : colors[(h2 >> 18) & 7];
+					const uint8 *c2 = type == 1 ? colors[(h2 >> 21) & 7] : c1;
+					const int count = ring ? 48 : 130;
+					const float tilt = (((h2 >> 24) & 0xFF) / 255.0f - 0.5f) * 2.0f;
+					// all sparks are white at the beginning
+					const float white = 1.0f - ramp( t, 0.0f, 0.12f );
+					uint32 c[2];
+					for(  int j = 0;  j < 2;  j++  ) {
+						const uint8 *col = j ? c2 : c1;
+						c[j] = spread( get_system_color( (uint)(col[0] + (255 - col[0]) * white), (uint)(col[1] + (255 - col[1]) * white), (uint)(col[2] + (255 - col[2]) * white) ) );
+					}
+					if(  t < 0.06f  ) {
+						// flash
+						const int s = max( 2, raster / 10 );
+						spark( -s * 0.5f, height + s * 0.5f, c[0], 28, s );
+					}
+					for(  int n = 0;  n < count;  n++  ) {
+						const uint32 hs = hash_int( h1 + n * 131 );
+						float dx, dy;
+						const float angle = n * 2.399963f; // golden angle
+						if(  ring  ) {
+							const float phi = n * (float)(2.0 * M_PI) / count;
+							dx = cosf( phi );
+							dy = sinf( phi ) * (0.35f + 0.3f * fabsf( tilt )) + dx * tilt * 0.4f;
+						}
+						else {
+							const float z = 1.0f - 2.0f * (n + 0.5f) / count;
+							const float q = sqrtf( 1.0f - z * z );
+							dx = q * cosf( angle );
+							dy = z;
+						}
+						const bool inner = type == 1  &&  (n & 1);
+						const float speed = radius * (inner ? 0.55f : 1.0f) * (0.93f + (hs & 0xFF) / 255.0f * 0.14f);
+						for(  int k = 0;  k < (willow ? 12 : 8);  k++  ) {
+							const float tt = t - k * (willow ? 0.022f : 0.012f);
+							if(  tt <= 0.0f  ) {
+								break;
+							}
+							const float spread_out = 1.0f - expf( -4.5f * tt );
+							const float fall = raster * (willow ? 1.0f : 0.42f) * tt * tt;
+							float fade = 1.0f - ramp( tt, willow ? 0.55f : 0.4f, 1.0f );
+							if(  tt > 0.55f  &&  ((hs >> 8) + particle_time / 70) % 3 == 0  ) {
+								fade *= 0.35f; // twinkle
+							}
+							spark( dx * speed * spread_out, height + dy * speed * spread_out - fall, c[inner], (int)(fade * (k == 0 ? 32.0f : (willow ? 24.0f - 1.7f * k : 23.0f - 2.6f * k))), k < 3 ? size : max( 1, size - 1 ) );
+							if(  k == 0  ) {
+								// halo
+								const int o = max( 1, size - 1 );
+								spark( dx * speed * spread_out - o, height + dy * speed * spread_out - fall + o, c[inner], (int)(fade * 9.0f), size + 2 * o );
+							}
+						}
+					}
+				}
+				if(  !mirror  &&  x_min <= x_max  ) {
+					mark_rect_dirty_clip( x_min, y_min, x_max, y_max  CLIP_NUM_PAR );
+				}
+			}
+		}
+	}
+}
+
+
+// ---------------------------------------------------------------- reflections of everything
+
 void visual_fx_t::display_reflections(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF)
 {
 	clip_dimension clip = display_get_clip_wh( CLIP_NUM_VAR );
@@ -1933,6 +2498,10 @@ void visual_fx_t::display_reflections(karte_t *welt, scr_coord_val lt_x, scr_coo
 				}
 			}
 		}
+	}
+
+	if(  found  &&  fireworks_on  ) {
+		display_fireworks( true, clip  CLIP_NUM_PAR );
 	}
 
 	const int cell = 16;
@@ -2176,8 +2745,10 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 	glow_on = false;
 	reflections_on = false;
 	style_on = false;
+	lights_on = false;
+	fireworks_on = false;
 	if(  !(time_tint  ||  shadows  ||  water_sparkle  ||  night_glow  ||  cloud_shadows  ||  morning_mist  ||  particles
-		||  reflections  ||  light_shafts  ||  rain != RAIN_OFF  ||  picture_style != STYLE_NONE)  ||  grund_t::underground_mode != grund_t::ugm_none  ) {
+		||  reflections  ||  light_shafts  ||  lights  ||  fireworks != FIREWORKS_OFF  ||  rain != RAIN_OFF  ||  picture_style != STYLE_NONE)  ||  grund_t::underground_mode != grund_t::ugm_none  ) {
 		if(  last_effects  ) {
 			last_effects = 0;
 			mark_screen_dirty();
@@ -2205,7 +2776,8 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 	}
 
 	canvas = display_get_framebuffer();
-	canvas_w = display_get_width();
+	// lines may be longer than the visible width; all drawing is limited by the clip rectangle
+	canvas_w = display_get_framebuffer_pitch();
 	canvas_h = display_get_height();
 	raster = get_tile_raster_width();
 	spread_mask = display_get_green_bits() == 6 ? 0x07E0F81F : 0x03E07C1F;
@@ -2378,6 +2950,50 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 		wet_color = lit_color( 150, 165, 185 );
 	}
 
+	// lights of vehicles and streets
+	lights_on = lights  &&  night > 0.0f  &&  raster >= 16;
+	if(  lights_on  ) {
+		lamp_level = night;
+		if(  light_stamp_raster != raster  ) {
+			build_light_stamps();
+		}
+		const size_t pixels = (size_t)canvas_w * canvas_h;
+		if(  light_map[0].size() != pixels  ) {
+			light_map[0].assign( pixels, 0 );
+			light_map[1].assign( pixels, 0 );
+		}
+		current_light_map ^= 1;
+		// full light nearly restores the colours of the day, but warmer
+		static const float lamp_color[3] = { 1.05f, 0.88f, 0.62f };
+		const float dark[3] = { light_r, light_g, light_b };
+		for(  int i = 0;  i < 3;  i++  ) {
+			light_factor[i] = (int)(256.0f * lamp_level * fmaxf( 0.0f, lamp_color[i] * 0.95f / dark[i] - 1.0f ));
+			light_base[i] = (int)(256.0f * lamp_level * lamp_color[i] * 1.6f);
+		}
+	}
+
+	// fireworks above the towns, only in dry nights
+	const bool firework_time = fireworks == FIREWORKS_ALWAYS  ||  (fireworks == FIREWORKS_SUMMER  &&  welt->get_season() == 0);
+	fireworks_on = firework_time  &&  night > 0.5f  &&  (hour >= 19.0f  ||  hour < 1.0f)  &&  rain_level <= 0.0f  &&  raster >= 8;
+	if(  fireworks_on  ) {
+		firework_sites.clear();
+		FOR( weighted_vector_tpl<stadt_t *>, const city, welt->get_cities() ) {
+			const grund_t *gr = welt->lookup_kartenboden( city->get_pos() );
+			if(  gr == NULL  ) {
+				continue;
+			}
+			const scr_coord pos = welt->get_viewport()->get_screen_coord( gr->get_pos() );
+			firework_site_t site;
+			site.x = pos.x + raster / 2;
+			site.y = pos.y + (raster * 3) / 4;
+			site.seed = hash_int( (uint32)(uint16)city->get_pos().x | ((uint32)(uint16)city->get_pos().y << 16) );
+			site.launchers = city->get_einwohner() > 5000 ? 4 : (city->get_einwohner() > 1000 ? 3 : 2);
+			if(  site.x > -5 * raster  &&  site.x < canvas_w + 5 * raster  &&  site.y > -6 * raster  &&  site.y < canvas_h + 7 * raster  ) {
+				firework_sites.push_back( site );
+			}
+		}
+	}
+
 	style_on = picture_style != STYLE_NONE;
 
 	// glow
@@ -2392,7 +3008,7 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 
 	// the old picture must be replaced, when an effect starts or ends
 	const int effects = shadows_on + water_on * 2 + (cloud_level > 0.0f) * 4 + (mist_level > 0.0f) * 8 + glow_on * 16
-		+ (beam_level > 0.0f) * 32 + (rain_level > 0.0f) * 64 + reflections_on * 128 + wetness * 256 + picture_style * 4096;
+		+ (beam_level > 0.0f) * 32 + (rain_level > 0.0f) * 64 + reflections_on * 128 + wetness * 256 + picture_style * 4096 + lights_on * 32768 + fireworks_on * 65536 + ui_hidden * 131072;
 	if(  effects != last_effects  ) {
 		last_effects = effects;
 		mark_screen_dirty();
@@ -2403,6 +3019,14 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 
 void visual_fx_t::end_frame()
 {
+	if(  fireworks_on  ) {
+		clip_dimension clip = display_get_clip_wh();
+		clip.x  = max( clip.x, 0 );
+		clip.y  = max( clip.y, 0 );
+		clip.xx = min( clip.xx, canvas_w );
+		clip.yy = min( clip.yy, canvas_h );
+		display_fireworks( false, clip  CLIP_NUM_DEFAULT );
+	}
 	if(  glow_on  ) {
 		display_glow();
 	}
@@ -2412,6 +3036,8 @@ void visual_fx_t::end_frame()
 	// other views, e.g. in windows, are drawn without effects
 	reflections_on = false;
 	style_on = false;
+	lights_on = false;
+	fireworks_on = false;
 	overlay_on = false;
 	glow_on = false;
 	shadows_on = false;

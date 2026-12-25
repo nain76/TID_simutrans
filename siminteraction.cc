@@ -23,6 +23,7 @@
 #include "descriptor/sound_desc.h"
 #include "obj/zeiger.h"
 #include "display/viewport.h"
+#include "display/visual_fx.h"
 
 
 karte_ptr_t interaction_t::world;
@@ -300,8 +301,29 @@ bool interaction_t::process_event( event_t &ev )
 		return false;
 	}
 
-	DBG_DEBUG4("interaction_t::process_event", "calling check_pos_win");
-	if(check_pos_win(&ev)){
+	if(  visual_fx_t::is_ui_hidden()  ) {
+		// photo mode: only moving and zooming the map, everything else returns to the normal view
+		if(  ev.ev_class == EVENT_KEYBOARD  ) {
+			if(  ev.ev_code >= SIM_KEY_DOWNLEFT  &&  ev.ev_code <= SIM_KEY_UPRIGHT  &&  ev.ev_code != SIM_KEY_CENTER  ) {
+				interactive_event( ev );
+			}
+			else if(  ev.ev_code == SIM_KEY_SPACE  ||  ev.ev_code == SIM_KEY_ENTER  ) {
+				visual_fx_t::request_photo();
+			}
+			else if(  ev.ev_code != 0  ) {
+				visual_fx_t::hide_ui( false );
+			}
+			return false;
+		}
+		if(  IS_LEFTRELEASE(&ev)  ) {
+			visual_fx_t::hide_ui( false );
+			return false;
+		}
+		if(  !IS_RIGHTCLICK(&ev)  &&  !IS_RIGHTRELEASE(&ev)  &&  !IS_RIGHTDRAG(&ev)  &&  !IS_WHEELUP(&ev)  &&  !IS_WHEELDOWN(&ev)  ) {
+			return false;
+		}
+	}
+	else if(check_pos_win(&ev)){
 		// The event is shallowed by the GUI, next.
 		return false;
 	}

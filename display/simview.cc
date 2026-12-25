@@ -137,6 +137,9 @@ void main_view_t::display(bool force_dirty)
 		clip_rr = scr_rect(0, 0, disp_width - env_t::iconsize.w - menu_extra, disp_height);
 		break;
 	}
+	if(  visual_fx_t::is_ui_hidden()  ) {
+		clip_rr = scr_rect( 0, 0, disp_width, disp_real_height );
+	}
 	display_set_clip_wh(clip_rr.x, clip_rr.y, clip_rr.w, clip_rr.h);
 
 	// redraw everything?
@@ -288,6 +291,12 @@ void main_view_t::display(bool force_dirty)
 #endif
 
 	visual_fx_t::end_frame();
+
+	if(  visual_fx_t::is_ui_hidden()  ) {
+		// no names, cursors and messages in photo mode
+		assert( rs == get_random_seed() ); (void)rs;
+		return;
+	}
 
 	// and finally overlays (station coverage and signs)
 	bool plotted = false; // display overlays even on very large mountains
@@ -497,6 +506,11 @@ void main_view_t::display_region( koord lt, koord wh, sint16 y_min, sint16 y_max
 		visual_fx_t::display_shadows( welt, lt.x, wh.x, y_min, y_max  CLIP_NUM_PAR );
 	}
 
+	// head lights and street lamps shine on the ground
+	if(  visual_fx_t::lights_active()  ) {
+		visual_fx_t::display_lights( welt, lt.x, wh.x, y_min, y_max  CLIP_NUM_PAR );
+	}
+
 	// and then things (and other ground)
 	// especially necessary for vehicles
 	for(  int y = y_min;  y < y_max;  y++  ) {
@@ -607,6 +621,9 @@ void main_view_t::display_region( koord lt, koord wh, sint16 y_min, sint16 y_max
 						else {
 							// hiding turned off, draw multithreaded
 							plan->display_obj( xpos, yypos, IMG_SIZE, true, hmin, hmax  CLIP_NUM_PAR);
+						}
+						if(  visual_fx_t::lights_active()  ) {
+							visual_fx_t::display_lamps( plan, xpos, yypos  CLIP_NUM_PAR );
 						}
 					}
 				}

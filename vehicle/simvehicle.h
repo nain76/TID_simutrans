@@ -471,10 +471,10 @@ public:
 
 	// sets or query begin and end of convois
 	void set_leading(bool janein) {leading = janein;}
-	bool is_leading() {return leading;}
+	bool is_leading() const {return leading;}
 
 	void set_last(bool janein) {last = janein;}
-	bool is_last() {return last;}
+	bool is_last() const {return last;}
 
 	// marks the vehicle as really used
 	void set_driven() { has_driven = true; }

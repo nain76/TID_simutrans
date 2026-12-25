@@ -197,6 +197,8 @@ const PIXVAL *display_get_current_image_data(image_id image, sint8 player_nr, sc
 
 /// pixels of the screen, display_get_width() pixels per line
 PIXVAL *display_get_framebuffer();
+/// pixels from one line of the frame buffer to the next, may be more than display_get_width()
+scr_coord_val display_get_framebuffer_pitch();
 
 /// 6 for RGB565, 5 for RGB555
 uint8 display_get_green_bits();

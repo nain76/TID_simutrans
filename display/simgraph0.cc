@@ -123,6 +123,11 @@ PIXVAL *display_get_framebuffer()
 	return NULL;
 }
 
+scr_coord_val display_get_framebuffer_pitch()
+{
+	return 0;
+}
+
 uint8 display_get_green_bits()
 {
 	return 6;
