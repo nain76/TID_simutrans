@@ -108,6 +108,11 @@ void display_set_light(int, int, int, int)
 {
 }
 
+const PIXVAL *display_get_current_image_data(image_id, sint8, scr_coord_val *, scr_coord_val *, scr_coord_val *, scr_coord_val *)
+{
+	return NULL;
+}
+
 const PIXVAL *display_get_base_image_data(image_id)
 {
 	return NULL;

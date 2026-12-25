@@ -3258,6 +3258,29 @@ static void display_img_pc_line(scr_coord_val h, const scr_coord_val xp, const s
 /**
  * Draw Image, replaced player color
  */
+const PIXVAL *display_get_current_image_data(image_id n, sint8 player_nr_raw, scr_coord_val *x, scr_coord_val *y, scr_coord_val *w, scr_coord_val *h)
+{
+	if(  n >= anz_images  ) {
+		return NULL;
+	}
+	const sint8 player_nr = max( 0, (images[n].recode_flags & FLAG_HAS_PLAYER_COLOR) * player_nr_raw );
+	if(  images[n].recode_flags & FLAG_REZOOM  ) {
+		rezoom_img( n );
+	}
+	if(  images[n].player_flags & ((uint64)1<<player_nr)  ) {
+		recode_img( n, player_nr );
+	}
+	if(  images[n].data == NULL  ||  images[n].h <= 0  ||  images[n].w <= 0  ) {
+		return NULL;
+	}
+	*x = images[n].x;
+	*y = images[n].y;
+	*w = images[n].w;
+	*h = images[n].h;
+	return images[n].data[player_nr];
+}
+
+
 void display_color_img(const image_id n, scr_coord_val xp, scr_coord_val yp, sint8 player_nr_raw, const bool daynight, const bool dirty  CLIP_NUM_DEF)
 {
 	if(  n < anz_images  ) {

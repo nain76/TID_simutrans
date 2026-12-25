@@ -23,6 +23,7 @@
 #include "../obj/baum.h"
 #include "../obj/simobj.h"
 #include "../obj/zeiger.h"
+#include "../boden/wege/weg.h"
 #include "../sys/simsys.h"
 #ifdef MULTI_THREAD
 #include "../utils/simthread.h"
@@ -36,12 +37,18 @@ bool visual_fx_t::night_glow = false;
 bool visual_fx_t::cloud_shadows = false;
 bool visual_fx_t::morning_mist = false;
 bool visual_fx_t::particles = false;
+bool visual_fx_t::reflections = false;
+bool visual_fx_t::light_shafts = false;
+sint32 visual_fx_t::rain = visual_fx_t::RAIN_OFF;
+sint32 visual_fx_t::picture_style = visual_fx_t::STYLE_NONE;
 sint32 visual_fx_t::shadow_strength = 40;
 sint32 visual_fx_t::fixed_hour = -1;
 bool visual_fx_t::shadows_on = false;
 bool visual_fx_t::water_on = false;
 bool visual_fx_t::overlay_on = false;
 bool visual_fx_t::glow_on = false;
+bool visual_fx_t::reflections_on = false;
+bool visual_fx_t::style_on = false;
 
 
 static std::string get_settings_path()
@@ -65,6 +72,10 @@ void visual_fx_t::load_settings()
 	cloud_shadows   = contents.get_int("cloud_shadows", cloud_shadows) != 0;
 	morning_mist    = contents.get_int("morning_mist", morning_mist) != 0;
 	particles       = contents.get_int("seasonal_particles", particles) != 0;
+	reflections     = contents.get_int("reflections", reflections) != 0;
+	light_shafts    = contents.get_int("light_shafts", light_shafts) != 0;
+	rain            = contents.get_int_clamped("rain", rain, 0, MAX_RAIN_MODES - 1);
+	picture_style   = contents.get_int_clamped("picture_style", picture_style, 0, MAX_PICTURE_STYLES - 1);
 	shadow_strength = contents.get_int_clamped("shadow_strength", shadow_strength, MIN_SHADOW_STRENGTH, MAX_SHADOW_STRENGTH);
 	fixed_hour      = contents.get_int_clamped("light_hour", fixed_hour, -1, 23);
 	file.close();
@@ -87,6 +98,10 @@ void visual_fx_t::save_settings()
 	fprintf(file, "cloud_shadows=%d\n", cloud_shadows);
 	fprintf(file, "morning_mist=%d\n", morning_mist);
 	fprintf(file, "seasonal_particles=%d\n", particles);
+	fprintf(file, "reflections=%d\n", reflections);
+	fprintf(file, "light_shafts=%d\n", light_shafts);
+	fprintf(file, "# 0: off, 1: sometimes, 2: always\nrain=%d\n", (int)rain);
+	fprintf(file, "# 0: normal, 1: vivid, 2: film, 3: miniature, 4: sepia\npicture_style=%d\n", (int)picture_style);
 	fprintf(file, "shadow_strength=%d\n", (int)shadow_strength);
 	fprintf(file, "light_hour=%d\n", (int)fixed_hour);
 	fclose(file);
@@ -99,6 +114,7 @@ bool visual_fx_t::begin_frame(karte_t *) { return false; }
 void visual_fx_t::end_frame() {}
 void visual_fx_t::display_water(scr_coord_val, scr_coord_val, koord, bool  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::display_shadows(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
+void visual_fx_t::display_reflections(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::display_overlay(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::shade_pixels(PIXVAL *, size_t, int) {}
 
@@ -203,6 +219,8 @@ static int sun_opacity = 0; // of 32
 
 // colour depth dependent masks to handle all three channels at once
 static uint32 spread_mask = 0x07E0F81F;
+// one half for each channel; without rounding the picture would get greenish, since green has one more bit
+static uint32 spread_half = 16 * 0x00200801;
 
 static inline uint32 spread(PIXVAL c)
 {
@@ -316,7 +334,7 @@ void visual_fx_t::display_water(scr_coord_val xpos, scr_coord_val ypos, koord k,
 		if(  x >= clip.x  &&  x < clip.xx  &&  y >= clip.y  &&  y < clip.yy  ) {
 			const uint32 a = (g.alpha * glint_brightness) >> 5;
 			PIXVAL &p = canvas[y * canvas_w + x];
-			p = unspread( (spread(p) * (32 - a) + glint_color * a) >> 5 );
+			p = unspread( (spread(p) * (32 - a) + glint_color * a + spread_half) >> 5 );
 		}
 	}
 	if(  dirty  ||  water_frame_changed  ) {
@@ -832,7 +850,7 @@ void visual_fx_t::shade_pixels(PIXVAL *dest, size_t offset, int count)
 	const uint8 *o = &opacity_mask[current_mask][offset];
 	for(  int i = 0;  i < count;  i++  ) {
 		if(  o[i]  ) {
-			dest[i] = unspread( (spread(dest[i]) * (32 - o[i])) >> 5 );
+			dest[i] = unspread( (spread(dest[i]) * (32 - o[i]) + spread_half) >> 5 );
 		}
 	}
 }
@@ -960,17 +978,24 @@ static const int NOISE_SIZE = 256;       // must be a power of two
 static const float NOISE_PER_TILE = 4.0f; // samples per tile
 static const int MAX_CLOUD_OPACITY = 104; // of 256
 static const int MAX_MIST_OPACITY = 175; // of 256
+static const int MAX_BEAM_OPACITY = 80; // of 256
+static const int RAIN_CLOUD_OPACITY = 62;
+static const int RAIN_MIST_OPACITY = 34;
 
 static uint8 noise_map[NOISE_SIZE * NOISE_SIZE];
 static bool noise_ready = false;
 
-static std::vector<uint8> cloud_node[2], mist_node[2];
+static std::vector<uint8> cloud_node[2], mist_node[2], beam_node[2];
 static int current_node = 0;
 static int nodes_w = 0;
 static int nodes_h = 0;
 static float cloud_level = 0.0f, mist_level = 0.0f; // 0..1
 static float cloud_x = 0.0f, cloud_y = 0.0f, mist_x = 0.0f, mist_y = 0.0f;
 static uint32 mist_color = 0; // spread
+static float beam_level = 0.0f, beam_shift = 0.0f;
+static uint32 beam_color = 0; // spread
+static float rain_level = 0.0f;
+static int wetness = 0; // 0..8
 
 // how close is water; for the visible part of the map only
 static std::vector<uint8> damp;
@@ -1146,6 +1171,8 @@ static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  C
 {
 	std::vector<uint8> &cloud = cloud_node[current_node];
 	std::vector<uint8> &mist = mist_node[current_node];
+	std::vector<uint8> &beam = beam_node[current_node];
+	const std::vector<uint8> &old_beam = beam_node[current_node ^ 1];
 	const std::vector<uint8> &old_cloud = cloud_node[current_node ^ 1];
 	const std::vector<uint8> &old_mist = mist_node[current_node ^ 1];
 	const map_transform_t transform( welt );
@@ -1156,8 +1183,9 @@ static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  C
 	const int row_len = nx1 - nx0 + 1;
 
 	// The columns at the border belong to two threads, thus use own rows to calculate
-	std::vector<uint8> rows( row_len * 4 );
+	std::vector<uint8> rows( row_len * 6 );
 	uint8 *c0 = &rows[0], *c1 = &rows[row_len], *m0 = &rows[row_len * 2], *m1 = &rows[row_len * 3];
+	uint8 *b0 = &rows[row_len * 4], *b1 = &rows[row_len * 5];
 	std::vector<uint8> changed( row_len * 2 );
 
 	// ordered dithering, otherwise there would be visible steps
@@ -1171,7 +1199,16 @@ static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  C
 			const float fade = ramp( border, 0.0f, 3.0f );
 			c1[n] = 0;
 			m1[n] = 0;
+			b1[n] = 0;
 			if(  fade > 0.0f  ) {
+				if(  beam_level > 0.0f  ) {
+					// parallel to the light, which comes from the upper left
+					const float across = (i - j) * 0.5f * 0.85f - (i + j) * 0.25f * 0.55f;
+					const float d = ramp( get_noise( across * 8.0f + beam_shift, 7.3f ), 122.0f, 175.0f );
+					if(  d > 0.0f  ) {
+						b1[n] = (uint8)(MAX_BEAM_OPACITY * beam_level * fade * d * (0.4f + 0.6f * ramp( get_noise( i * 1.1f, j * 1.1f + 23.0f + beam_shift ), 90.0f, 150.0f )));
+					}
+				}
 				if(  cloud_level > 0.0f  ) {
 					// the noise is stretched: clouds are about 10 tiles large
 					const float d = get_noise( i * 0.7f + cloud_x, j * 0.7f + cloud_y );
@@ -1185,13 +1222,18 @@ static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  C
 					}
 				}
 			}
+			if(  rain_level > 0.0f  ) {
+				c1[n] = (uint8)max( (int)c1[n], (int)(RAIN_CLOUD_OPACITY * rain_level * fade) );
+				m1[n] = (uint8)max( (int)m1[n], (int)(RAIN_MIST_OPACITY * rain_level * fade) );
+			}
 			const size_t pos = (size_t)ny * nodes_w + nx0 + n;
 			// the last column of this thread is the first one of the next thread
 			if(  n < row_len - 1  ||  clip.xx >= canvas_w  ||  clip.xx % NODE != 0  ) {
 				cloud[pos] = c1[n];
 				mist[pos] = m1[n];
+				beam[pos] = b1[n];
 			}
-			changed[row_len + n] = c1[n] != old_cloud[pos]  ||  m1[n] != old_mist[pos];
+			changed[row_len + n] = c1[n] != old_cloud[pos]  ||  m1[n] != old_mist[pos]  ||  b1[n] != old_beam[pos];
 		}
 
 		if(  ny > ny0  ) {
@@ -1207,7 +1249,8 @@ static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  C
 				}
 				const bool has_cloud = c0[n] | c0[n+1] | c1[n] | c1[n+1];
 				const bool has_mist = m0[n] | m0[n+1] | m1[n] | m1[n+1];
-				if(  !has_cloud  &&  !has_mist  ) {
+				const bool has_beam = b0[n] | b0[n+1] | b1[n] | b1[n+1];
+				if(  !has_cloud  &&  !has_mist  &&  !has_beam  ) {
 					continue;
 				}
 				for(  int y = y0;  y < y1;  y++  ) {
@@ -1219,16 +1262,20 @@ static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  C
 					const int cr = c0[n+1] * (NODE - fy) + c1[n+1] * fy;
 					const int ml = m0[n] * (NODE - fy) + m1[n] * fy;
 					const int mr = m0[n+1] * (NODE - fy) + m1[n+1] * fy;
+					const int bl = b0[n] * (NODE - fy) + b1[n] * fy;
+					const int br = b0[n+1] * (NODE - fy) + b1[n+1] * fy;
 					for(  int x = x0;  x < x1;  x++, p++  ) {
 						const int fx = x - cell_x;
 						// from (256 * NODE * NODE) to 32 steps
 						const int dither = threshold[x & 3] * (NODE * NODE / 2);
 						const uint32 c = (cl * (NODE - fx) + cr * fx + dither) / (8 * NODE * NODE);
 						const uint32 m = (ml * (NODE - fx) + mr * fx + dither) / (8 * NODE * NODE);
-						if(  c | m  ) {
+						const uint32 b = has_beam ? (bl * (NODE - fx) + br * fx + dither) / (8 * NODE * NODE) : 0;
+						if(  c | m | b  ) {
 							uint32 color = spread( *p );
-							color = ((color * (32 - c)) >> 5) & spread_mask;
-							*p = unspread( (color * (32 - m) + mist_color * m) >> 5 );
+							color = ((color * (32 - c) + spread_half) >> 5) & spread_mask;
+							color = ((color * (32 - m) + mist_color * m + spread_half) >> 5) & spread_mask;
+							*p = unspread( (color * (32 - b) + beam_color * b + spread_half) >> 5 );
 						}
 					}
 				}
@@ -1237,6 +1284,7 @@ static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  C
 		// next row
 		uint8 *swap_row = c0; c0 = c1; c1 = swap_row;
 		swap_row = m0; m0 = m1; m1 = swap_row;
+		swap_row = b0; b0 = b1; b1 = swap_row;
 		memcpy( &changed[0], &changed[row_len], row_len );
 	}
 }
@@ -1248,7 +1296,7 @@ static inline void blend_pixel(int x, int y, uint32 color, int alpha, const clip
 {
 	if(  alpha > 0  &&  x >= clip.x  &&  x < clip.xx  &&  y >= clip.y  &&  y < clip.yy  ) {
 		PIXVAL &p = canvas[(size_t)y * canvas_w + x];
-		p = unspread( (spread( p ) * (32 - alpha) + color * alpha) >> 5 );
+		p = unspread( (spread( p ) * (32 - alpha) + color * alpha + spread_half) >> 5 );
 	}
 }
 
@@ -1340,6 +1388,53 @@ static void display_particle(uint32 seed, int xpos, int ypos, const clip_dimensi
 }
 
 
+/// falling drops and their splashes
+static void display_rain(uint32 seed, int xpos, int ypos, bool water, const clip_dimension &clip  CLIP_NUM_DEF)
+{
+	static const uint32 FALL = 380, SPLASH = 260; // ms
+	const uint32 r = hash_int( seed );
+	const uint32 time = particle_time + (r & 0xFFFF);
+	const uint32 duration = FALL + SPLASH + ((r >> 16) & 0xFF);
+	// another place for each drop
+	const uint32 r2 = hash_int( r + time / duration );
+	if(  (r2 >> 24) >= rain_level * 256.0f  ) {
+		return;
+	}
+	const uint32 t = time % duration;
+	const float a = (r2 & 0xFF) / 255.0f, b = ((r2 >> 8) & 0xFF) / 255.0f;
+	const int x = xpos + (int)(raster * (0.5f + (a - b) * 0.5f));
+	const int y = ypos + (int)(raster * (0.5f + (a + b) * 0.25f));
+	static const float SLANT = 0.22f;
+
+	if(  t < FALL  ) {
+		const int height = (int)(raster * 1.3f * (FALL - t) / FALL);
+		const int length = max( 3, raster / 6 );
+		const uint32 color = lit_color( 205, 218, 235 );
+		const int px = x + (int)(height * SLANT);
+		for(  int i = 0;  i < length;  i++  ) {
+			blend_pixel( px + (int)(i * SLANT), y - height - i, color, 5 + 8 * (length - i) / length, clip );
+		}
+		mark_rect_dirty_clip( px, y - height - length + 1, px + (int)(length * SLANT) + 1, y - height  CLIP_NUM_PAR );
+	}
+	else if(  t < FALL + SPLASH  ) {
+		const float age = (t - FALL) / (float)SPLASH;
+		const uint32 color = lit_color( 215, 226, 240 );
+		// rings on water, small ones elsewhere
+		const float rx = fmaxf( 1.0f, raster * (water ? 0.07f : 0.03f) * (0.3f + age) );
+		const int alpha = (int)((water ? 15.0f : 11.0f) * (1.0f - age));
+		const int ix = (int)rx;
+		for(  int dx = -ix;  dx <= ix;  dx++  ) {
+			const int dy = (int)(0.5f * sqrtf( rx * rx - dx * dx ) + 0.5f);
+			blend_pixel( x + dx, y - dy, color, alpha, clip );
+			if(  dy > 0  &&  water  ) {
+				blend_pixel( x + dx, y + dy, color, alpha, clip );
+			}
+		}
+		mark_rect_dirty_clip( x - ix, y - ix - 1, x + ix, y + ix + 1  CLIP_NUM_PAR );
+	}
+}
+
+
 void visual_fx_t::display_overlay(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF)
 {
 	clip_dimension clip = display_get_clip_wh( CLIP_NUM_VAR );
@@ -1350,10 +1445,11 @@ void visual_fx_t::display_overlay(karte_t *welt, scr_coord_val lt_x, scr_coord_v
 	if(  clip.x >= clip.xx  ||  clip.y >= clip.yy  ) {
 		return;
 	}
-	if(  cloud_level > 0.0f  ||  mist_level > 0.0f  ) {
+	if(  cloud_level > 0.0f  ||  mist_level > 0.0f  ||  beam_level > 0.0f  ||  rain_level > 0.0f  ) {
 		display_clouds_and_mist( welt, clip  CLIP_NUM_PAR );
 	}
-	if(  particle_type == PARTICLE_NONE  ) {
+	const int drops = rain_level <= 0.0f  ||  raster < 16 ? 0 : (raster >= 96 ? 6 : (raster >= 48 ? 3 : 1));
+	if(  particle_type == PARTICLE_NONE  &&  drops == 0  ) {
 		return;
 	}
 
@@ -1379,6 +1475,9 @@ void visual_fx_t::display_overlay(karte_t *welt, scr_coord_val lt_x, scr_coord_v
 				continue;
 			}
 			const uint32 seed = hash_int( (uint32)(uint16)k.x | ((uint32)(uint16)k.y << 16) );
+			for(  int i = 0;  i < drops;  i++  ) {
+				display_rain( seed + i * 104729, xpos, yypos, gr->is_water(), clip  CLIP_NUM_PAR );
+			}
 			int count = 0;
 			switch(  particle_type  ) {
 				case PARTICLE_SNOW: {
@@ -1386,6 +1485,8 @@ void visual_fx_t::display_overlay(karte_t *welt, scr_coord_val lt_x, scr_coord_v
 					count = cl == desert_climate  ||  cl == tropic_climate ? 0 : 3;
 					break;
 				}
+				case PARTICLE_NONE:
+					break;
 				case PARTICLE_FIREFLY:
 					// near the water, but not above of the open sea
 					if(  !gr->is_water()  ) {
@@ -1560,7 +1661,508 @@ static void display_glow()
 }
 
 
+// ---------------------------------------------------------------- reflections
+
+// What a pixel of the ground is made of: 0 does not reflect at all
+#define SURFACE_ROAD (0x80)
+#define SURFACE_WATER (20) // opacity of the mirrored image, of 32
+static std::vector<uint8> surface;
+// All pixels with something mirrored, to find the changes from frame to frame
+static std::vector<PIXVAL> mirrored[2];
+static int current_mirrored = 0;
+static int mirror_phase = 0;
+static uint32 wet_color = 0; // spread, colour of the sky
+
+
+static void fill_surface(int xpos, int ypos, int up, uint8 value, const clip_dimension &clip)
+{
+	const int center = ypos + (raster * 3) / 4;
+	for(  int y = max( center - raster / 4 - up, clip.y );  y < min( center + raster / 4, clip.yy );  y++  ) {
+		const int dy = y >= center ? y - center : max( 0, center - up - y );
+		const int half_width = raster / 2 - 2 * dy;
+		const int x0 = max( xpos + raster / 2 - half_width, clip.x );
+		const int x1 = min( xpos + raster / 2 + half_width, clip.xx );
+		if(  x0 < x1  ) {
+			memset( &surface[(size_t)y * canvas_w + x0], value, x1 - x0 );
+		}
+	}
+}
+
+
+static uint8 get_surface(const grund_t *gr)
+{
+	if(  gr->is_water()  ) {
+		return visual_fx_t::reflections ? SURFACE_WATER : 0;
+	}
+	// sloped tiles may be drawn again later
+	if(  wetness > 0  &&  gr->hat_weg( road_wt )  &&  gr->get_grund_hang() == slope_t::flat  &&  !gr->ist_bruecke()  &&  !gr->get_flag( grund_t::draw_as_obj )  ) {
+		return SURFACE_ROAD;
+	}
+	return 0;
+}
+
+
+/// Draws the image upside down, but only on water and wet roads, which are @p depth pixels below of the object.
+static void mirror_image(const image_id *img, int layers, sint8 player_nr, bool upright, int xpos, int ypos, int depth, const clip_dimension &clip)
+{
+	std::vector<PIXVAL> &result = mirrored[current_mirrored];
+	std::vector<sint16> bottom; // for each column
+	int bottom_x = 0;
+	const int max_height = (raster * 9) / 4;
+
+	for(  int layer = 0;  layer < layers;  layer++  ) {
+		scr_coord_val ix, iy, iw, ih;
+		const PIXVAL *data = display_get_current_image_data( img[layer], player_nr, &ix, &iy, &iw, &ih );
+		if(  data == NULL  ) {
+			return;
+		}
+		iy -= layer * raster;
+
+		if(  layer == 0  ) {
+			if(  xpos + ix >= clip.xx  ||  xpos + ix + iw <= clip.x  ||  ypos + iy >= clip.yy  ||  ypos + iy + ih + max_height + 2 * depth <= clip.y  ) {
+				// this is also sufficient for the upper layers, since they are mirrored below of the first one
+				return;
+			}
+			bottom.assign( iw, -32768 );
+			bottom_x = ix;
+			int lowest = -32768;
+			const PIXVAL *sp = data;
+			for(  int row = 0;  row < ih;  row++  ) {
+				int x = 0;
+				uint16 run = *sp++;
+				do {
+					x += run & 0x7FFF;
+					run = *sp++;
+					const int len = run & 0x7FFF;
+					for(  int i = x;  i < min( x + len, (int)iw );  i++  ) {
+						bottom[i] = iy + row;
+						lowest = iy + row;
+					}
+					x += len;
+					sp += len;
+				} while(  (run = *sp++) != 0  );
+			}
+			if(  upright  ) {
+				// trees and poles stand on their lowest pixel
+				bottom.assign( iw, lowest );
+			}
+		}
+
+		const PIXVAL *sp = data;
+		for(  int row = 0;  row < ih;  row++  ) {
+			int x = ix;
+			uint16 run = *sp++;
+			do {
+				x += run & 0x7FFF;
+				run = *sp++;
+				const int len = run & 0x7FFF;
+				if(  !(run & 0x8000)  ) {
+					for(  int i = 0;  i < len;  i++  ) {
+						const int col = x + i - bottom_x;
+						if(  col < 0  ||  col >= (int)bottom.size()  ||  bottom[col] == -32768  ) {
+							continue;
+						}
+						const int height = bottom[col] - (iy + row);
+						if(  height < 0  ||  height >= max_height  ) {
+							continue;
+						}
+						const int py = ypos + bottom[col] + height + 2 * depth + 1;
+						if(  py < clip.y  ||  py >= clip.yy  ) {
+							continue;
+						}
+						// small waves
+						static const sint8 wobble[16] = { 0, 1, 1, 0, 0, -1, 0, 0, 1, 0, -1, -1, 0, 0, 1, 0 };
+						const int px = xpos + x + i + (raster >= 48 ? wobble[(py / 2 + mirror_phase) & 15] : 0);
+						if(  px < clip.x  ||  px >= clip.xx  ) {
+							continue;
+						}
+						const size_t pos = (size_t)py * canvas_w + px;
+						const int alpha = (surface[pos] * (max_height - height)) / max_height;
+						if(  alpha > 0  ) {
+							// replace what was mirrored here before by something farther away
+							PIXVAL &p = canvas[pos];
+							p = unspread( (spread( p ) * (32 - alpha) + spread( sp[i] ) * alpha + spread_half) >> 5 );
+							result[pos] = p != 0 ? p : 1;
+						}
+					}
+				}
+				x += len;
+				sp += len;
+			} while(  (run = *sp++) != 0  );
+		}
+	}
+}
+
+
+void visual_fx_t::display_reflections(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF)
+{
+	clip_dimension clip = display_get_clip_wh( CLIP_NUM_VAR );
+	clip.x  = max( clip.x, 0 );
+	clip.y  = max( clip.y, 0 );
+	clip.xx = min( clip.xx, canvas_w );
+	clip.yy = min( clip.yy, canvas_h );
+	if(  clip.x >= clip.xx  ||  clip.y >= clip.yy  ) {
+		return;
+	}
+	std::vector<PIXVAL> &result = mirrored[current_mirrored];
+	const std::vector<PIXVAL> &last = mirrored[current_mirrored ^ 1];
+	for(  int y = clip.y;  y < clip.yy;  y++  ) {
+		memset( &surface[(size_t)y * canvas_w + clip.x], 0, clip.xx - clip.x );
+		memset( &result[(size_t)y * canvas_w + clip.x], 0, (clip.xx - clip.x) * sizeof(PIXVAL) );
+	}
+
+	const viewport_t *viewport = welt->get_viewport();
+	const int i_off = viewport->get_world_position().x + viewport->get_viewport_ij_offset().x;
+	const int j_off = viewport->get_world_position().y + viewport->get_viewport_ij_offset().y;
+	const int dpy_width = display_get_width() / raster + 2;
+	const koord cursor_pos = welt->get_zeiger() ? welt->get_zeiger()->get_pos().get_2d() : koord(-1000, -1000);
+	bool found = false;
+
+	// first find out where is water, then draw all objects there
+	for(  int pass = 0;  pass < 2;  pass++  ) {
+		for(  int y = y_min - 10;  y < y_max + 8;  y++  ) {
+			const int ypos = y * (raster / 4) + viewport->get_y_off();
+			for(  int x = -4 - ((y + dpy_width) & 1);  x * (raster / 2) + viewport->get_x_off() < lt_x + w + raster;  x += 2  ) {
+				const int xpos = x * (raster / 2) + viewport->get_x_off();
+				if(  xpos + 2 * raster <= lt_x  ) {
+					continue;
+				}
+				const koord k( ((y + x) >> 1) + i_off, ((y - x) >> 1) + j_off );
+				const grund_t *gr = welt->lookup_kartenboden( k );
+				if(  gr == NULL  ) {
+					continue;
+				}
+				const int yypos = ypos - tile_raster_scale_y( gr->get_hoehe() * TILE_HEIGHT_STEP, raster );
+				if(  yypos - 2 * raster >= clip.yy  ||  yypos + 4 * raster <= clip.y  ) {
+					continue;
+				}
+
+				if(  pass == 0  ) {
+					const uint8 s = get_surface( gr );
+					// something in front may hide the water
+					if(  s  ||  found  ) {
+						fill_surface( xpos, yypos, gr->get_grund_hang() == slope_t::flat ? 0 : tile_raster_scale_y( 2 * TILE_HEIGHT_STEP, raster ), s, clip );
+					}
+					found |= s != 0;
+					continue;
+				}
+
+				if(  gr->get_top() == 0  ||  (env_t::hide_under_cursor  &&  shortest_distance( k, cursor_pos ) <= env_t::cursor_hide_range)  ) {
+					continue;
+				}
+				// is there anything to be mirrored in?
+				static const sint8 below[7][2] = { {0,0}, {1,0}, {0,1}, {1,1}, {2,1}, {1,2}, {2,2} };
+				bool near_surface = false;
+				int depth = 0;
+				for(  uint i = 0;  i < lengthof(below)  &&  !near_surface;  i++  ) {
+					const grund_t *other = welt->lookup_kartenboden( k + koord( below[i][0], below[i][1] ) );
+					if(  other  &&  get_surface( other ) != 0  &&  other->get_hoehe() <= gr->get_hoehe()  ) {
+						near_surface = true;
+						depth = tile_raster_scale_y( (gr->get_hoehe() - other->get_hoehe()) * TILE_HEIGHT_STEP, raster );
+					}
+				}
+				if(  !near_surface  ) {
+					continue;
+				}
+				for(  uint8 i = 0;  i < gr->get_top();  i++  ) {
+					const obj_t *obj = gr->obj_bei( i );
+					bool building = false, upright = false;
+					switch(  obj->get_typ()  ) {
+						case obj_t::gebaeude:
+							building = true;
+							break;
+						case obj_t::baum:
+						case obj_t::signal:
+						case obj_t::roadsign:
+						case obj_t::pedestrian:
+							upright = true;
+							break;
+						case obj_t::road_user:
+						case obj_t::road_vehicle:
+						case obj_t::rail_vehicle:
+						case obj_t::water_vehicle:
+							break;
+						default:
+							continue;
+					}
+					if(  (upright  &&  obj->get_typ() == obj_t::baum  &&  env_t::hide_trees)  ||  (building  &&  env_t::hide_buildings == env_t::ALL_HIDDEN_BUILDING)  ) {
+						continue;
+					}
+					image_id img[MAX_LAYERS];
+					int layers = 0;
+					image_id image = obj->get_image();
+					while(  image != IMG_EMPTY  &&  layers < MAX_LAYERS  ) {
+						img[layers++] = image;
+						if(  !building  ) {
+							break;
+						}
+						image = obj->get_image( layers );
+					}
+					if(  layers > 0  ) {
+						scr_coord_val ox = xpos, oy = yypos;
+						obj->add_display_offset( ox, oy, raster );
+						mirror_image( img, layers, obj->get_owner_nr(), upright, ox, oy, depth, clip );
+					}
+				}
+			}
+		}
+
+		if(  pass == 0  ) {
+			if(  !found  ) {
+				break;
+			}
+			if(  wetness > 0  ) {
+				// Roads get darker and have puddles, which are fixed to the map.
+				const int wx = raster / 2 * (i_off - j_off) - viewport->get_x_off();
+				const int wy = raster / 4 * (i_off + j_off) - viewport->get_y_off();
+				for(  int y = clip.y;  y < clip.yy;  y++  ) {
+					uint8 *s = &surface[(size_t)y * canvas_w];
+					PIXVAL *p = canvas + (size_t)y * canvas_w;
+					const uint8 *noise = &noise_map[(((y + wy) * 64 / raster) & (NOISE_SIZE-1)) * NOISE_SIZE];
+					for(  int x = clip.x;  x < clip.xx;  x++  ) {
+						if(  s[x] == SURFACE_ROAD  ) {
+							const int n = noise[((x + wx) * 32 / raster) & (NOISE_SIZE-1)];
+							const int puddle = max( 0, min( 8, (n - 128) / 3 ) );
+							const int dark = wetness;
+							const int sky = (puddle * wetness) >> 4;
+							p[x] = unspread( (((spread( p[x] ) * (32 - dark) + spread_half) >> 5 & spread_mask) * (32 - sky) + wet_color * sky + spread_half) >> 5 );
+							s[x] = (uint8)(((6 + puddle) * wetness) >> 3);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	const int cell = 16;
+	for(  int y = clip.y;  y < clip.yy;  y = (y / cell + 1) * cell  ) {
+		const int y_end = min( (y / cell + 1) * cell, clip.yy );
+		for(  int x = clip.x;  x < clip.xx;  x = (x / cell + 1) * cell  ) {
+			const int x_end = min( (x / cell + 1) * cell, clip.xx );
+			for(  int row = y;  row < y_end;  row++  ) {
+				const size_t pos = (size_t)row * canvas_w + x;
+				if(  memcmp( &result[pos], &last[pos], (x_end - x) * sizeof(PIXVAL) ) != 0  ) {
+					mark_rect_dirty_clip( x, y, x_end - 1, y_end - 1  CLIP_NUM_PAR );
+					break;
+				}
+			}
+		}
+	}
+}
+
+
+// ---------------------------------------------------------------- picture styles
+
+static std::vector<PIXVAL> style_map;
+static int style_map_type = -1;
+
+
+static void build_style_map(int style)
+{
+	style_map.resize( 65536 );
+	const bool green6 = display_get_green_bits() == 6;
+	for(  uint32 i = 0;  i < 65536;  i++  ) {
+		float r = ((green6 ? i >> 11 : i >> 10) & 0x1F) / 31.0f;
+		float g = green6 ? ((i >> 5) & 0x3F) / 63.0f : ((i >> 5) & 0x1F) / 31.0f;
+		float b = (i & 0x1F) / 31.0f;
+		const float grey = 0.3f * r + 0.59f * g + 0.11f * b;
+		float saturation = 1.0f, contrast = 0.0f;
+		switch(  style  ) {
+			case visual_fx_t::STYLE_VIVID:     saturation = 1.3f;  contrast = 0.35f; break;
+			case visual_fx_t::STYLE_FILM:      saturation = 0.78f; contrast = 0.3f;  break;
+			case visual_fx_t::STYLE_MINIATURE: saturation = 1.4f;  contrast = 0.3f;  break;
+			case visual_fx_t::STYLE_SEPIA:     saturation = 0.0f;  contrast = 0.2f;  break;
+		}
+		float c[3] = { grey + (r - grey) * saturation, grey + (g - grey) * saturation, grey + (b - grey) * saturation };
+		for(  int j = 0;  j < 3;  j++  ) {
+			const float v = fminf( 1.0f, fmaxf( 0.0f, c[j] ) );
+			c[j] = v + (v * v * (3.0f - 2.0f * v) - v) * contrast;
+		}
+		if(  style == visual_fx_t::STYLE_FILM  ) {
+			// faded blacks, bluish shadows and warm highlights
+			c[0] = 0.050f + c[0] * 0.95f;
+			c[1] = 0.055f + c[1] * 0.90f;
+			c[2] = 0.095f + c[2] * 0.78f;
+		}
+		else if(  style == visual_fx_t::STYLE_SEPIA  ) {
+			c[0] = 0.07f + c[0] * 0.93f;
+			c[1] = 0.05f + c[1] * 0.80f;
+			c[2] = 0.03f + c[2] * 0.60f;
+		}
+		const int red   = max( 0, min( 31, (int)(c[0] * 31.0f + 0.5f) ) );
+		const int green = green6 ? max( 0, min( 63, (int)(c[1] * 63.0f + 0.5f) ) ) : max( 0, min( 31, (int)(c[1] * 31.0f + 0.5f) ) );
+		const int blue  = max( 0, min( 31, (int)(c[2] * 31.0f + 0.5f) ) );
+		style_map[i] = (PIXVAL)((red << (green6 ? 11 : 10)) | (green << 5) | blue);
+	}
+	style_map_type = style;
+}
+
+
+/// Blurs a horizontal stripe with the same radius everywhere
+static void blur_stripe(const PIXVAL *source, int source_y, int source_h, int x0, int x1, int y0, int y1, int radius)
+{
+	const int w = x1 - x0;
+	const int size = 2 * radius + 1;
+	const bool green6 = display_get_green_bits() == 6;
+	const int red_shift = green6 ? 11 : 10;
+	const int green_mask = green6 ? 0x3F : 0x1F;
+	const uint32 factor = 65536 / (size * size) + 1;
+	const int rows = y1 - y0 + 2 * radius;
+
+	// horizontal sums of all rows needed, one plane for each colour
+	static std::vector<uint16> sums;
+	static std::vector<uint32> total;
+	sums.resize( (size_t)rows * w * 3 );
+	total.assign( w * 3, 0 );
+	for(  int row = 0;  row < rows;  row++  ) {
+		const int y = max( source_y, min( source_y + source_h - 1, y0 - radius + row ) );
+		const PIXVAL *src = source + (size_t)(y - source_y) * w;
+		uint16 *out = &sums[(size_t)row * w * 3];
+		uint32 r = 0, g = 0, b = 0;
+#define ADD_PIXEL(op, pos) { const PIXVAL c = src[ max( 0, min( w - 1, pos ) ) ]; r op (c >> red_shift) & 0x1F; g op (c >> 5) & green_mask; b op c & 0x1F; }
+		for(  int i = -radius;  i < radius;  i++  ) {
+			ADD_PIXEL( +=, i );
+		}
+		for(  int x = 0;  x < w;  x++  ) {
+			ADD_PIXEL( +=, x + radius );
+			out[x] = r;
+			out[x + w] = g;
+			out[x + 2 * w] = b;
+			ADD_PIXEL( -=, x - radius );
+		}
+#undef ADD_PIXEL
+	}
+
+	for(  int row = 0;  row < size - 1;  row++  ) {
+		const uint16 *in = &sums[(size_t)row * w * 3];
+		for(  int i = 0;  i < 3 * w;  i++  ) {
+			total[i] += in[i];
+		}
+	}
+	for(  int y = y0;  y < y1;  y++  ) {
+		const uint16 *in = &sums[(size_t)(y - y0 + size - 1) * w * 3];
+		const uint16 *old = &sums[(size_t)(y - y0) * w * 3];
+		uint32 *t = &total[0];
+		for(  int i = 0;  i < 3 * w;  i++  ) {
+			t[i] += in[i];
+		}
+		PIXVAL *dest = canvas + (size_t)y * canvas_w + x0;
+		for(  int x = 0;  x < w;  x++  ) {
+			dest[x] = (PIXVAL)( (((t[x] * factor) >> 16) << red_shift) | (((t[x + w] * factor) >> 16) << 5) | ((t[x + 2 * w] * factor) >> 16) );
+		}
+		for(  int i = 0;  i < 3 * w;  i++  ) {
+			t[i] -= old[i];
+		}
+	}
+}
+
+
+static void display_style()
+{
+	clip_dimension clip = display_get_clip_wh();
+	clip.x  = max( clip.x, 0 );
+	clip.y  = max( clip.y, 0 );
+	clip.xx = min( clip.xx, canvas_w );
+	clip.yy = min( clip.yy, canvas_h );
+	const int w = clip.xx - clip.x, h = clip.yy - clip.y;
+	if(  w <= 0  ||  h <= 0  ) {
+		return;
+	}
+	const int style = visual_fx_t::picture_style;
+	if(  style_map_type != style  ) {
+		build_style_map( style );
+	}
+	const PIXVAL *map = &style_map[0];
+
+	if(  style == visual_fx_t::STYLE_FILM  ||  style == visual_fx_t::STYLE_SEPIA  ) {
+		// darker corners
+		static const uint8 bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+		std::vector<int> dark_x( w );
+		for(  int x = 0;  x < w;  x++  ) {
+			const float d = (2.0f * x - w) / w;
+			dark_x[x] = (int)(d * d * 100.0f);
+		}
+		for(  int y = 0;  y < h;  y++  ) {
+			const float d = (2.0f * y - h) / h;
+			const int dark_y = (int)(d * d * 100.0f) - 60;
+			PIXVAL *p = canvas + (size_t)(clip.y + y) * canvas_w + clip.x;
+			for(  int x = 0;  x < w;  x++  ) {
+				const int dark = (dark_x[x] + dark_y + bayer[y & 3][x & 3]) >> 4;
+				p[x] = map[p[x]];
+				if(  dark > 0  ) {
+					p[x] = unspread( (spread( p[x] ) * (32 - dark) + spread_half) >> 5 );
+				}
+			}
+		}
+		return;
+	}
+
+	for(  int y = clip.y;  y < clip.yy;  y++  ) {
+		PIXVAL *p = canvas + (size_t)y * canvas_w + clip.x;
+		for(  int x = 0;  x < w;  x++  ) {
+			p[x] = map[p[x]];
+		}
+	}
+
+	if(  style == visual_fx_t::STYLE_MINIATURE  ) {
+		// Only the middle is sharp. Since the blur spreads every change, search for the changes here.
+		static std::vector<PIXVAL> source, last;
+		static int last_w = 0, last_h = 0;
+		if(  last_w != w  ||  last_h != h  ) {
+			last.assign( (size_t)w * h, 0 );
+			last_w = w;
+			last_h = h;
+		}
+		const int max_radius = max( 2, min( 7, h / 130 ) );
+		const int blurred = (h * 36) / 100;
+		const int stripe = blurred / max_radius;
+		const int part_h = stripe * max_radius + max_radius + 1;
+		for(  int part = 0;  part < 2;  part++  ) {
+			const int part_y = part == 0 ? clip.y : clip.yy - part_h;
+			source.resize( (size_t)part_h * w );
+			for(  int y = 0;  y < part_h;  y++  ) {
+				memcpy( &source[(size_t)y * w], canvas + (size_t)(part_y + y) * canvas_w + clip.x, w * sizeof(PIXVAL) );
+			}
+			for(  int i = 0;  i < max_radius;  i++  ) {
+				const int y0 = part == 0 ? clip.y + i * stripe : clip.yy - (i + 1) * stripe;
+				blur_stripe( &source[0], part_y, part_h, clip.x, clip.xx, y0, y0 + stripe, max_radius - i );
+			}
+			for(  int y = part_y;  y < part_y + part_h;  y += 16  ) {
+				const int y_end = min( y + 16, part_y + part_h );
+				for(  int x = 0;  x < w;  x += 32  ) {
+					const int len = min( 32, w - x );
+					bool changed = false;
+					for(  int row = y;  row < y_end;  row++  ) {
+						const PIXVAL *now = canvas + (size_t)row * canvas_w + clip.x + x;
+						PIXVAL *old = &last[(size_t)(row - clip.y) * w + x];
+						if(  memcmp( now, old, len * sizeof(PIXVAL) ) != 0  ) {
+							memcpy( old, now, len * sizeof(PIXVAL) );
+							changed = true;
+						}
+					}
+					if(  changed  ) {
+						mark_rect_dirty_clip( clip.x + x, y, clip.x + x + len - 1, y_end - 1  CLIP_NUM_DEFAULT );
+					}
+				}
+			}
+		}
+	}
+}
+
+
 // ---------------------------------------------------------------- setup
+
+/// Rain falls about a quarter of the time, for one or two minutes. @returns 0..1
+static float get_rain(uint32 ticks)
+{
+	static const uint32 PERIOD = 60000;
+	const uint32 n = ticks / PERIOD;
+	const float t = (ticks % PERIOD) / (float)PERIOD;
+	const float a = (hash_int( n + 4711 ) & 0xFFFF) / 65535.0f;
+	const float b = (hash_int( n + 4712 ) & 0xFFFF) / 65535.0f;
+	return ramp( a + (b - a) * t, 0.62f, 0.75f );
+}
+
 
 // effects, which were part of the last picture
 static int last_effects = 0;
@@ -1571,7 +2173,10 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 	water_on = false;
 	overlay_on = false;
 	glow_on = false;
-	if(  !(time_tint  ||  shadows  ||  water_sparkle  ||  night_glow  ||  cloud_shadows  ||  morning_mist  ||  particles)  ||  grund_t::underground_mode != grund_t::ugm_none  ) {
+	reflections_on = false;
+	style_on = false;
+	if(  !(time_tint  ||  shadows  ||  water_sparkle  ||  night_glow  ||  cloud_shadows  ||  morning_mist  ||  particles
+		||  reflections  ||  light_shafts  ||  rain != RAIN_OFF  ||  picture_style != STYLE_NONE)  ||  grund_t::underground_mode != grund_t::ugm_none  ) {
 		if(  last_effects  ) {
 			last_effects = 0;
 			mark_screen_dirty();
@@ -1603,12 +2208,36 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 	canvas_h = display_get_height();
 	raster = get_tile_raster_width();
 	spread_mask = display_get_green_bits() == 6 ? 0x07E0F81F : 0x03E07C1F;
+	spread_half = display_get_green_bits() == 6 ? 16 * 0x00200801 : 16 * 0x00200401;
+
+	// rain
+	const uint32 ticks = welt->get_ticks();
+	rain_level = 0.0f;
+	wetness = 0;
+	if(  rain == RAIN_ALWAYS  ) {
+		rain_level = 1.0f;
+		wetness = 8;
+	}
+	else if(  rain == RAIN_SOMETIMES  ) {
+		rain_level = get_rain( ticks );
+		// drying takes some time
+		wetness = (int)(8.0f * fmaxf( rain_level, fmaxf( get_rain( ticks - 15000 ) * 0.9f, get_rain( ticks - 30000 ) * 0.5f ) ) + 0.5f);
+		if(  welt->get_season() == 2  ) {
+			// no rain in winter
+			rain_level = 0.0f;
+			wetness = 0;
+		}
+	}
+	if(  (rain_level > 0.0f  ||  wetness > 0  ||  light_shafts)  &&  !noise_ready  ) {
+		build_noise();
+	}
+	const float overcast = (int)(rain_level * 8.0f + 0.5f) / 8.0f;
 
 	// the sun shines from 6:00 to 20:00
 	const float sun_progress = (hour - 6.0f) / 14.0f;
 	const float daylight = fminf( ramp( hour, 6.5f, 8.0f ), 1.0f - ramp( hour, 18.75f, 19.75f ) );
 
-	sun_opacity = (int)(shadow_strength * daylight * 0.32f + 0.5f);
+	sun_opacity = (int)(shadow_strength * daylight * (1.0f - 0.75f * overcast) * 0.32f + 0.5f);
 	if(  shadows  &&  sun_opacity > 0  &&  raster >= 8  ) {
 		const float elevation = 0.96f * sinf( sun_progress * (float)M_PI ); // 55 degrees at noon
 		const float length = fminf( 2.4f, 1.0f / tanf( elevation ) );
@@ -1668,7 +2297,7 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 			(uint)fminf( 255.0f, 255 * day + 255 * dusk + 150 * night ),
 			(uint)fminf( 255.0f, 255 * day + 205 * dusk + 175 * night ),
 			(uint)fminf( 255.0f, 250 * day + 130 * dusk + 235 * night ) ) );
-		glint_brightness = (int)fminf( 32.0f, 22 * day + 32 * dusk + 13 * night );
+		glint_brightness = (int)fminf( 32.0f, (22 * day + 32 * dusk + 13 * night) * (1.0f - 0.7f * overcast) );
 		water_on = true;
 	}
 
@@ -1680,15 +2309,16 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 		light_b = light.b;
 	}
 	const float night = dark_nights ? light.lamps : 0.0f;
-	const uint32 ticks = welt->get_ticks();
 
 	// clouds and mist
 	cloud_level = cloud_shadows ? 1.0f - fminf( 1.0f, 2.0f * light.lamps ) : 0.0f;
 	mist_level = morning_mist ? fminf( ramp( hour, 4.0f, 5.5f ), 1.0f - ramp( hour, 7.5f, 9.5f ) ) : 0.0f;
+	const bool morning = hour < 12.0f;
+	beam_level = !light_shafts ? 0.0f : (1.0f - overcast) * (morning ? fminf( ramp( hour, 6.0f, 7.0f ), 1.0f - ramp( hour, 8.5f, 10.0f ) ) : fminf( ramp( hour, 15.5f, 17.0f ), 1.0f - ramp( hour, 18.75f, 19.75f ) ));
 	if(  raster < 8  ) {
-		cloud_level = mist_level = 0.0f;
+		cloud_level = mist_level = beam_level = 0.0f;
 	}
-	if(  cloud_level > 0.0f  ||  mist_level > 0.0f  ) {
+	if(  cloud_level > 0.0f  ||  mist_level > 0.0f  ||  beam_level > 0.0f  ||  rain_level > 0.0f  ) {
 		if(  !noise_ready  ) {
 			build_noise();
 		}
@@ -1698,6 +2328,8 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 		cloud_y = -4.0f * t;
 		mist_x = 3.0f * t;
 		mist_y = -2.0f * t;
+		beam_shift = t;
+		beam_color = morning ? spread( get_system_color( 255, 240, 205 ) ) : spread( get_system_color( 255, 208, 140 ) );
 		mist_color = spread( get_system_color( (uint)fminf( 255.0f, 235 * light_r ), (uint)fminf( 255.0f, 240 * light_g ), (uint)fminf( 255.0f, 248 * light_b ) ) );
 		nodes_w = (canvas_w - 1) / NODE + 2;
 		nodes_h = (canvas_h - 1) / NODE + 2;
@@ -1706,6 +2338,7 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 			for(  int i = 0;  i < 2;  i++  ) {
 				cloud_node[i].assign( nodes, 0 );
 				mist_node[i].assign( nodes, 0 );
+				beam_node[i].assign( nodes, 0 );
 			}
 		}
 		current_node ^= 1;
@@ -1719,24 +2352,46 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 		if(  particle_type == PARTICLE_FIREFLY  &&  night < 0.6f  ) {
 			particle_type = PARTICLE_NONE;
 		}
-		particle_time = ticks;
+		if(  rain_level > 0.0f  ) {
+			// nothing flies in the rain
+			particle_type = PARTICLE_NONE;
+		}
 	}
+	particle_time = ticks;
 	if(  mist_level > 0.0f  ||  particle_type == PARTICLE_FIREFLY  ) {
 		update_damp( welt );
 	}
-	overlay_on = cloud_level > 0.0f  ||  mist_level > 0.0f  ||  particle_type != PARTICLE_NONE;
+	overlay_on = cloud_level > 0.0f  ||  mist_level > 0.0f  ||  beam_level > 0.0f  ||  rain_level > 0.0f  ||  particle_type != PARTICLE_NONE;
+
+	// reflections
+	reflections_on = (reflections  ||  wetness > 0)  &&  raster >= 16;
+	if(  reflections_on  ) {
+		const size_t pixels = (size_t)canvas_w * canvas_h;
+		if(  surface.size() != pixels  ) {
+			surface.assign( pixels, 0 );
+			mirrored[0].assign( pixels, 0 );
+			mirrored[1].assign( pixels, 0 );
+		}
+		current_mirrored ^= 1;
+		mirror_phase = (int)((ticks / 180) & 15);
+		wet_color = lit_color( 150, 165, 185 );
+	}
+
+	style_on = picture_style != STYLE_NONE;
 
 	// glow
 	if(  night_glow  &&  night > 0.0f  ) {
-		glow_level = night;
+		// also the lamps are dimmed by the rain
+		glow_level = night * (1.0f + 0.5f * rain_level);
 		const float dim = powf( 0.75f, env_t::daynight_level );
 		const float brightness = (light.r * 2.0f + light.g * 5.0f + light.b) / 8.0f * dim;
-		glow_threshold = (int)(brightness * 265.0f) + 15;
+		glow_threshold = (int)(brightness * 265.0f * (1.0f - 0.32f * rain_level)) + 15;
 		glow_on = glow_threshold < 240;
 	}
 
 	// the old picture must be replaced, when an effect starts or ends
-	const int effects = shadows_on + water_on * 2 + (cloud_level > 0.0f) * 4 + (mist_level > 0.0f) * 8 + glow_on * 16;
+	const int effects = shadows_on + water_on * 2 + (cloud_level > 0.0f) * 4 + (mist_level > 0.0f) * 8 + glow_on * 16
+		+ (beam_level > 0.0f) * 32 + (rain_level > 0.0f) * 64 + reflections_on * 128 + wetness * 256 + picture_style * 4096;
 	if(  effects != last_effects  ) {
 		last_effects = effects;
 		mark_screen_dirty();
@@ -1750,7 +2405,12 @@ void visual_fx_t::end_frame()
 	if(  glow_on  ) {
 		display_glow();
 	}
+	if(  style_on  ) {
+		display_style();
+	}
 	// other views, e.g. in windows, are drawn without effects
+	reflections_on = false;
+	style_on = false;
 	overlay_on = false;
 	glow_on = false;
 	shadows_on = false;

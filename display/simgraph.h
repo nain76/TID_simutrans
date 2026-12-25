@@ -189,6 +189,12 @@ void display_set_light(int r, int g, int b, int lamps);
 /// original, unzoomed data of an image or NULL
 const PIXVAL *display_get_base_image_data(image_id image);
 
+/**
+ * Zoomed and recoloured image data as used for drawing right now. Position and size are only valid,
+ * if the return value is not NULL.
+ */
+const PIXVAL *display_get_current_image_data(image_id image, sint8 player_nr, scr_coord_val *x, scr_coord_val *y, scr_coord_val *w, scr_coord_val *h);
+
 /// pixels of the screen, display_get_width() pixels per line
 PIXVAL *display_get_framebuffer();
 

@@ -16,7 +16,7 @@ class koord;
 /**
  * Optional eye candy for the main map view: light colour depending on the time
  * of the day, drop shadows, sparkling water, glowing lights, shadows of clouds,
- * morning mist and seasonal particles.
+ * morning mist, seasonal particles, reflections, light shafts, rain and picture styles.
  *
  * Everything here is purely local and cosmetic. No game state is modified and no
  * synchronised random numbers are used, so savegames and network games are not
@@ -35,9 +35,16 @@ public:
 	static bool cloud_shadows;    ///< shadows of clouds, which move over the map at day
 	static bool morning_mist;     ///< mist near water at dawn
 	static bool particles;        ///< petals in spring, fireflies in summer, leaves in autumn, snow in winter
+	static bool reflections;      ///< buildings, trees and ships are mirrored in the water
+	static bool light_shafts;     ///< beams of light in the morning and evening
+	static sint32 rain;           ///< see rain_mode_t
+	static sint32 picture_style;  ///< see picture_style_t
 	static sint32 shadow_strength; ///< darkness of the shadows in percent
 	static sint32 fixed_hour;      ///< 0..23: always show the light of this hour, -1: follow the game clock
 	/// @}
+
+	enum rain_mode_t { RAIN_OFF, RAIN_SOMETIMES, RAIN_ALWAYS, MAX_RAIN_MODES };
+	enum picture_style_t { STYLE_NONE, STYLE_VIVID, STYLE_FILM, STYLE_MINIATURE, STYLE_SEPIA, MAX_PICTURE_STYLES };
 
 	enum { MIN_SHADOW_STRENGTH = 10, MAX_SHADOW_STRENGTH = 80 };
 
@@ -52,18 +59,22 @@ public:
 	 */
 	static bool begin_frame(karte_t *welt);
 
-	/// must be called after the main view was drawn by all threads; adds the glow of lights
+	/// must be called after the main view was drawn by all threads; adds the glow of lights and the picture style
 	static void end_frame();
 
 	static bool shadows_active() { return shadows_on; }
 	static bool water_active() { return water_on; }
+	static bool reflections_active() { return reflections_on; }
 	static bool overlay_active() { return overlay_on; }
 
 	/// true, if the area outside of the map must be cleared in each frame, since effects are drawn over it
-	static bool needs_background() { return overlay_on  ||  glow_on; }
+	static bool needs_background() { return overlay_on  ||  glow_on  ||  style_on; }
 
 	/// draws glints on the water tile at @p k
 	static void display_water(scr_coord_val xpos, scr_coord_val ypos, koord k, bool dirty  CLIP_NUM_DEF);
+
+	/// Draws wet roads and everything mirrored in water and roads. To be called before display_shadows(), same parameters.
+	static void display_reflections(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF);
 
 	/**
 	 * Draws the shadows onto the ground. To be called after all ground and before all objects.
@@ -72,7 +83,7 @@ public:
 	 */
 	static void display_shadows(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF);
 
-	/// Draws shadows of clouds, mist and particles over everything. Parameters as for display_shadows().
+	/// Draws shadows of clouds, mist, light shafts, rain and particles over everything. Parameters as for display_shadows().
 	static void display_overlay(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF);
 
 	/// darkens @p count pixels, which start at @p offset in the framebuffer, where they are in the shadow
@@ -83,6 +94,8 @@ private:
 	static bool water_on;
 	static bool overlay_on;
 	static bool glow_on;
+	static bool reflections_on;
+	static bool style_on;
 };
 
 #endif

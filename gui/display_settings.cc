@@ -69,6 +69,8 @@ enum {
 	IDBTN_CLOUD_SHADOWS,
 	IDBTN_MORNING_MIST,
 	IDBTN_PARTICLES,
+	IDBTN_REFLECTIONS,
+	IDBTN_LIGHT_SHAFTS,
 	COLORS_MAX_BUTTONS, 
 };
 
@@ -295,6 +297,33 @@ map_settings_t::map_settings_t()
 	buttons[ IDBTN_PARTICLES ].set_tooltip( "Petals in spring, fireflies in summer, leaves in autumn and snow in winter." );
 	add_component( buttons + IDBTN_PARTICLES, 2 );
 
+	buttons[ IDBTN_REFLECTIONS ].init( button_t::square_state, "Reflections on water" );
+	add_component( buttons + IDBTN_REFLECTIONS, 2 );
+
+	buttons[ IDBTN_LIGHT_SHAFTS ].init( button_t::square_state, "Light shafts" );
+	buttons[ IDBTN_LIGHT_SHAFTS ].set_tooltip( "Beams of light in the morning and evening." );
+	add_component( buttons + IDBTN_LIGHT_SHAFTS, 2 );
+
+	new_component<gui_label_t>( "Rain" );
+	static const char *rain_modes[visual_fx_t::MAX_RAIN_MODES] = { "No rain", "Rain from time to time", "Endless rain" };
+	rain_setting.set_focusable( false );
+	for(  int i = 0;  i < visual_fx_t::MAX_RAIN_MODES;  i++  ) {
+		rain_setting.new_component<gui_scrolled_list_t::const_text_scrollitem_t>( translator::translate( rain_modes[i] ), SYSCOL_TEXT );
+	}
+	rain_setting.set_selection( visual_fx_t::rain );
+	add_component( &rain_setting );
+	rain_setting.add_listener( this );
+
+	new_component<gui_label_t>( "Picture style" );
+	static const char *picture_styles[visual_fx_t::MAX_PICTURE_STYLES] = { "Normal picture", "Vivid", "Film", "Miniature", "Sepia" };
+	style_setting.set_focusable( false );
+	for(  int i = 0;  i < visual_fx_t::MAX_PICTURE_STYLES;  i++  ) {
+		style_setting.new_component<gui_scrolled_list_t::const_text_scrollitem_t>( translator::translate( picture_styles[i] ), SYSCOL_TEXT );
+	}
+	style_setting.set_selection( visual_fx_t::picture_style );
+	add_component( &style_setting );
+	style_setting.add_listener( this );
+
 	buttons[ IDBTN_SHADOWS ].init( button_t::square_state, "Drop shadows" );
 	buttons[ IDBTN_SHADOWS ].set_tooltip( "Buildings, trees and vehicles cast shadows on the ground." );
 	add_component( buttons + IDBTN_SHADOWS, 2 );
@@ -361,6 +390,14 @@ bool map_settings_t::action_triggered( gui_action_creator_t *comp, value_t v )
 	}
 	else if( &shadow_strength == comp ) {
 		visual_fx_t::shadow_strength = v.i;
+		visual_fx_t::save_settings();
+	}
+	else if( &rain_setting == comp ) {
+		visual_fx_t::rain = max( 0, min( visual_fx_t::MAX_RAIN_MODES - 1, (int)v.i ) );
+		visual_fx_t::save_settings();
+	}
+	else if( &style_setting == comp ) {
+		visual_fx_t::picture_style = max( 0, min( visual_fx_t::MAX_PICTURE_STYLES - 1, (int)v.i ) );
 		visual_fx_t::save_settings();
 	}
 	else if( &light_hour == comp ) {
@@ -1064,6 +1101,14 @@ bool color_gui_t::action_triggered( gui_action_creator_t *comp, value_t p)
 		visual_fx_t::morning_mist ^= 1;
 		visual_fx_t::save_settings();
 		break;
+	case IDBTN_REFLECTIONS:
+		visual_fx_t::reflections ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_LIGHT_SHAFTS:
+		visual_fx_t::light_shafts ^= 1;
+		visual_fx_t::save_settings();
+		break;
 	case IDBTN_PARTICLES:
 		visual_fx_t::particles ^= 1;
 		visual_fx_t::save_settings();
@@ -1121,6 +1166,8 @@ void color_gui_t::draw(scr_coord pos, scr_size size)
 	buttons[IDBTN_CLOUD_SHADOWS].pressed = visual_fx_t::cloud_shadows;
 	buttons[IDBTN_MORNING_MIST].pressed = visual_fx_t::morning_mist;
 	buttons[IDBTN_PARTICLES].pressed = visual_fx_t::particles;
+	buttons[IDBTN_REFLECTIONS].pressed = visual_fx_t::reflections;
+	buttons[IDBTN_LIGHT_SHAFTS].pressed = visual_fx_t::light_shafts;
 
 	// All components are updated, now draw them...
 	gui_frame_t::draw(pos, size);
