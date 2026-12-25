@@ -6,6 +6,7 @@ on:
       - v*
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 jobs:
   wingdi32:
@@ -31,7 +32,7 @@ jobs:
           if [[ $GITHUB_REF == refs/tags/* ]]; then
             echo "SUFFIX=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
           else
-            echo "SUFFIX=" >> $GITHUB_ENV
+            echo "SUFFIX=-visual" >> $GITHUB_ENV
           fi
         shell: msys2 {0}
 
@@ -46,7 +47,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sim-WinGDI64-OTRP${{ env.SUFFIX }}.exe
-          path: ./sim-WinGDI64-OTRP${{ env.SUFFIX }}.exe
+          path: |
+            ./sim-WinGDI64-OTRP${{ env.SUFFIX }}.exe
+            ./simutrans/text/ja.tab
 
   winsdl3:
     runs-on: windows-latest
@@ -71,7 +74,7 @@ jobs:
           if [[ $GITHUB_REF == refs/tags/* ]]; then
             echo "SUFFIX=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
           else
-            echo "SUFFIX=" >> $GITHUB_ENV
+            echo "SUFFIX=-visual" >> $GITHUB_ENV
           fi
         shell: msys2 {0}
 
@@ -86,4 +89,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sim-WinSDL3-OTRP${{ env.SUFFIX }}.exe
-          path: ./sim-WinSDL3-OTRP${{ env.SUFFIX }}.exe
+          path: |
+            ./sim-WinSDL3-OTRP${{ env.SUFFIX }}.exe
+            ./simutrans/text/ja.tab
