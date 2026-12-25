@@ -20,6 +20,7 @@
 #include "../boden/grund.h"
 #include "../dataobj/environment.h"
 #include "../dataobj/tabfile.h"
+#include "../obj/baum.h"
 #include "../obj/simobj.h"
 #include "../obj/zeiger.h"
 #include "../sys/simsys.h"
@@ -31,10 +32,16 @@
 bool visual_fx_t::time_tint = false;
 bool visual_fx_t::shadows = false;
 bool visual_fx_t::water_sparkle = false;
+bool visual_fx_t::night_glow = false;
+bool visual_fx_t::cloud_shadows = false;
+bool visual_fx_t::morning_mist = false;
+bool visual_fx_t::particles = false;
 sint32 visual_fx_t::shadow_strength = 40;
 sint32 visual_fx_t::fixed_hour = -1;
 bool visual_fx_t::shadows_on = false;
 bool visual_fx_t::water_on = false;
+bool visual_fx_t::overlay_on = false;
+bool visual_fx_t::glow_on = false;
 
 
 static std::string get_settings_path()
@@ -54,6 +61,10 @@ void visual_fx_t::load_settings()
 	time_tint       = contents.get_int("time_of_day_colors", time_tint) != 0;
 	shadows         = contents.get_int("drop_shadows", shadows) != 0;
 	water_sparkle   = contents.get_int("sparkling_water", water_sparkle) != 0;
+	night_glow      = contents.get_int("night_glow", night_glow) != 0;
+	cloud_shadows   = contents.get_int("cloud_shadows", cloud_shadows) != 0;
+	morning_mist    = contents.get_int("morning_mist", morning_mist) != 0;
+	particles       = contents.get_int("seasonal_particles", particles) != 0;
 	shadow_strength = contents.get_int_clamped("shadow_strength", shadow_strength, MIN_SHADOW_STRENGTH, MAX_SHADOW_STRENGTH);
 	fixed_hour      = contents.get_int_clamped("light_hour", fixed_hour, -1, 23);
 	file.close();
@@ -72,6 +83,10 @@ void visual_fx_t::save_settings()
 	fprintf(file, "time_of_day_colors=%d\n", time_tint);
 	fprintf(file, "drop_shadows=%d\n", shadows);
 	fprintf(file, "sparkling_water=%d\n", water_sparkle);
+	fprintf(file, "night_glow=%d\n", night_glow);
+	fprintf(file, "cloud_shadows=%d\n", cloud_shadows);
+	fprintf(file, "morning_mist=%d\n", morning_mist);
+	fprintf(file, "seasonal_particles=%d\n", particles);
 	fprintf(file, "shadow_strength=%d\n", (int)shadow_strength);
 	fprintf(file, "light_hour=%d\n", (int)fixed_hour);
 	fclose(file);
@@ -84,6 +99,7 @@ bool visual_fx_t::begin_frame(karte_t *) { return false; }
 void visual_fx_t::end_frame() {}
 void visual_fx_t::display_water(scr_coord_val, scr_coord_val, koord, bool  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::display_shadows(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
+void visual_fx_t::display_overlay(karte_t *, scr_coord_val, scr_coord_val, sint16, sint16  CLIP_NUM_DEF_NOUSE) {}
 void visual_fx_t::shade_pixels(PIXVAL *, size_t, int) {}
 
 #else
@@ -936,13 +952,630 @@ void visual_fx_t::display_shadows(karte_t *welt, scr_coord_val lt_x, scr_coord_v
 }
 
 
+// ---------------------------------------------------------------- clouds and mist
+
+// Both are computed on a coarse grid of screen points and interpolated between them.
+static const int NODE = 8;
+static const int NOISE_SIZE = 256;       // must be a power of two
+static const float NOISE_PER_TILE = 4.0f; // samples per tile
+static const int MAX_CLOUD_OPACITY = 104; // of 256
+static const int MAX_MIST_OPACITY = 175; // of 256
+
+static uint8 noise_map[NOISE_SIZE * NOISE_SIZE];
+static bool noise_ready = false;
+
+static std::vector<uint8> cloud_node[2], mist_node[2];
+static int current_node = 0;
+static int nodes_w = 0;
+static int nodes_h = 0;
+static float cloud_level = 0.0f, mist_level = 0.0f; // 0..1
+static float cloud_x = 0.0f, cloud_y = 0.0f, mist_x = 0.0f, mist_y = 0.0f;
+static uint32 mist_color = 0; // spread
+
+// how close is water; for the visible part of the map only
+static std::vector<uint8> damp;
+static int damp_x = 0, damp_y = 0, damp_w = 0, damp_h = 0;
+
+enum particle_t { PARTICLE_NONE, PARTICLE_PETAL, PARTICLE_FIREFLY, PARTICLE_LEAF, PARTICLE_SNOW };
+static particle_t particle_type = PARTICLE_NONE;
+static uint32 particle_time = 0;
+static float light_r = 1.0f, light_g = 1.0f, light_b = 1.0f;
+
+
+static inline uint32 hash_int(uint32 x)
+{
+	x = (x ^ (x >> 16)) * 0x45D9F3Bu;
+	x = (x ^ (x >> 16)) * 0x45D9F3Bu;
+	return x ^ (x >> 16);
+}
+
+
+/// smooth noise without seams at the borders
+static void build_noise()
+{
+	std::vector<float> sum( NOISE_SIZE * NOISE_SIZE, 0.0f );
+	float weight = 1.0f;
+	for(  int period = 8;  period <= 64;  period *= 2  ) {
+		const int step = NOISE_SIZE / period;
+		for(  int y = 0;  y < NOISE_SIZE;  y++  ) {
+			for(  int x = 0;  x < NOISE_SIZE;  x++  ) {
+				const int x0 = x / step, y0 = y / step;
+				const int x1 = (x0 + 1) % period, y1 = (y0 + 1) % period;
+				float fx = (float)(x % step) / step;
+				float fy = (float)(y % step) / step;
+				fx = fx * fx * (3.0f - 2.0f * fx);
+				fy = fy * fy * (3.0f - 2.0f * fy);
+#define LATTICE(i,j) ((hash_int( (i) + (j) * 1000 + period * 1000003 ) & 0xFFFF) / 65535.0f)
+				const float top = LATTICE(x0, y0) * (1.0f - fx) + LATTICE(x1, y0) * fx;
+				const float bottom = LATTICE(x0, y1) * (1.0f - fx) + LATTICE(x1, y1) * fx;
+#undef LATTICE
+				sum[y * NOISE_SIZE + x] += (top * (1.0f - fy) + bottom * fy) * weight;
+			}
+		}
+		weight *= 0.5f;
+	}
+	for(  int i = 0;  i < NOISE_SIZE * NOISE_SIZE;  i++  ) {
+		noise_map[i] = (uint8)(sum[i] / 1.875f * 255.0f);
+	}
+	noise_ready = true;
+}
+
+
+/// @returns 0..255 for a position in tiles
+static float get_noise(float x, float y)
+{
+	x *= NOISE_PER_TILE;
+	y *= NOISE_PER_TILE;
+	const float floor_x = floorf( x ), floor_y = floorf( y );
+	const float fx = x - floor_x, fy = y - floor_y;
+	const int x0 = (int)floor_x & (NOISE_SIZE-1), y0 = (int)floor_y & (NOISE_SIZE-1);
+	const int x1 = (x0 + 1) & (NOISE_SIZE-1), y1 = (y0 + 1) & (NOISE_SIZE-1);
+	const float top = noise_map[y0 * NOISE_SIZE + x0] * (1.0f - fx) + noise_map[y0 * NOISE_SIZE + x1] * fx;
+	const float bottom = noise_map[y1 * NOISE_SIZE + x0] * (1.0f - fx) + noise_map[y1 * NOISE_SIZE + x1] * fx;
+	return top * (1.0f - fy) + bottom * fy;
+}
+
+
+/// position on the map (in tiles, for ground at the sea level) for a point on the screen
+struct map_transform_t
+{
+	float x_off, y_off;
+	int i_off, j_off;
+
+	map_transform_t(karte_t *welt)
+	{
+		const viewport_t *viewport = welt->get_viewport();
+		i_off = viewport->get_world_position().x + viewport->get_viewport_ij_offset().x;
+		j_off = viewport->get_world_position().y + viewport->get_viewport_ij_offset().y;
+		x_off = (float)(viewport->get_x_off() + raster / 2);
+		y_off = (float)(viewport->get_y_off() + raster / 2 - tile_raster_scale_y( welt->get_groundwater() * TILE_HEIGHT_STEP, raster ));
+	}
+
+	void get(int sx, int sy, float &i, float &j) const
+	{
+		const float x = (sx - x_off) * 2.0f / raster;
+		const float y = (sy - y_off) * 4.0f / raster;
+		i = (y + x) * 0.5f + i_off;
+		j = (y - x) * 0.5f + j_off;
+	}
+};
+
+
+static void blur_damp(int count, int step, int line_step, int lines)
+{
+	static const int RADIUS = 3;
+	std::vector<uint8> line( count );
+	for(  int l = 0;  l < lines;  l++  ) {
+		uint8 *p = &damp[l * line_step];
+		for(  int i = 0;  i < count;  i++  ) {
+			line[i] = p[i * step];
+		}
+		for(  int i = 0;  i < count;  i++  ) {
+			int sum = 0;
+			for(  int d = -RADIUS;  d <= RADIUS;  d++  ) {
+				sum += line[ max( 0, min( count - 1, i + d ) ) ];
+			}
+			p[i * step] = (uint8)(sum / (2 * RADIUS + 1));
+		}
+	}
+}
+
+
+static void update_damp(karte_t *welt)
+{
+	const map_transform_t transform( welt );
+	float i0, i1, j0, j1, dummy;
+	transform.get( 0, 0, i0, dummy );
+	transform.get( canvas_w, canvas_h, i1, dummy );
+	transform.get( canvas_w, 0, dummy, j0 );
+	transform.get( 0, canvas_h, dummy, j1 );
+	const int x = (int)i0 - 4, y = (int)j0 - 4;
+	const int w = (int)i1 + 5 - x, h = (int)j1 + 5 - y;
+
+	// terraforming is rare, no need to check this in every frame
+	static uint32 last_update = 0;
+	static karte_t *last_welt = NULL;
+	const uint32 now = dr_time();
+	if(  x == damp_x  &&  y == damp_y  &&  w == damp_w  &&  h == damp_h  &&  welt == last_welt  &&  now - last_update < 2000  ) {
+		return;
+	}
+	last_update = now;
+	last_welt = welt;
+	damp_x = x;
+	damp_y = y;
+	damp_w = w;
+	damp_h = h;
+	damp.assign( (size_t)w * h, 0 );
+	for(  int j = 0;  j < h;  j++  ) {
+		for(  int i = 0;  i < w;  i++  ) {
+			const grund_t *gr = welt->lookup_kartenboden( koord( x + i, y + j ) );
+			if(  gr  &&  (gr->is_water()  ||  gr->hat_weg( water_wt ))  ) {
+				damp[j * w + i] = 255;
+			}
+		}
+	}
+	for(  int pass = 0;  pass < 2;  pass++  ) {
+		blur_damp( w, 1, w, h );
+		blur_damp( h, w, 1, w );
+	}
+}
+
+
+static int get_damp(int i, int j)
+{
+	i -= damp_x;
+	j -= damp_y;
+	return i >= 0  &&  j >= 0  &&  i < damp_w  &&  j < damp_h ? damp[j * damp_w + i] : 0;
+}
+
+
+static float get_damp_smooth(float i, float j)
+{
+	// the value of a tile is valid in its middle
+	i -= 0.5f;
+	j -= 0.5f;
+	const float floor_i = floorf( i ), floor_j = floorf( j );
+	const int i0 = (int)floor_i, j0 = (int)floor_j;
+	const float fi = i - floor_i, fj = j - floor_j;
+	return (get_damp( i0, j0 ) * (1.0f - fi) + get_damp( i0 + 1, j0 ) * fi) * (1.0f - fj)
+		+ (get_damp( i0, j0 + 1 ) * (1.0f - fi) + get_damp( i0 + 1, j0 + 1 ) * fi) * fj;
+}
+
+
+static void display_clouds_and_mist(karte_t *welt, const clip_dimension &clip  CLIP_NUM_DEF)
+{
+	std::vector<uint8> &cloud = cloud_node[current_node];
+	std::vector<uint8> &mist = mist_node[current_node];
+	const std::vector<uint8> &old_cloud = cloud_node[current_node ^ 1];
+	const std::vector<uint8> &old_mist = mist_node[current_node ^ 1];
+	const map_transform_t transform( welt );
+	const float size_x = welt->get_size().x, size_y = welt->get_size().y;
+
+	const int nx0 = clip.x / NODE, nx1 = (clip.xx - 1) / NODE + 1;
+	const int ny0 = clip.y / NODE, ny1 = (clip.yy - 1) / NODE + 1;
+	const int row_len = nx1 - nx0 + 1;
+
+	// The columns at the border belong to two threads, thus use own rows to calculate
+	std::vector<uint8> rows( row_len * 4 );
+	uint8 *c0 = &rows[0], *c1 = &rows[row_len], *m0 = &rows[row_len * 2], *m1 = &rows[row_len * 3];
+	std::vector<uint8> changed( row_len * 2 );
+
+	// ordered dithering, otherwise there would be visible steps
+	static const uint8 bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+
+	for(  int ny = ny0;  ny <= ny1;  ny++  ) {
+		for(  int n = 0;  n < row_len;  n++  ) {
+			float i, j;
+			transform.get( (nx0 + n) * NODE, ny * NODE, i, j );
+			const float border = fminf( fminf( i, j ), fminf( size_x - i, size_y - j ) );
+			const float fade = ramp( border, 0.0f, 3.0f );
+			c1[n] = 0;
+			m1[n] = 0;
+			if(  fade > 0.0f  ) {
+				if(  cloud_level > 0.0f  ) {
+					// the noise is stretched: clouds are about 10 tiles large
+					const float d = get_noise( i * 0.7f + cloud_x, j * 0.7f + cloud_y );
+					c1[n] = (uint8)(MAX_CLOUD_OPACITY * cloud_level * fade * ramp( d, 132.0f, 162.0f ));
+				}
+				if(  mist_level > 0.0f  ) {
+					const float d = get_damp_smooth( i, j );
+					if(  d > 0.0f  ) {
+						const float wisps = 0.35f + 0.65f * ramp( get_noise( i * 1.3f + mist_x, j * 1.3f + mist_y ), 85.0f, 165.0f );
+						m1[n] = (uint8)(MAX_MIST_OPACITY * mist_level * fade * wisps * ramp( d, 0.0f, 110.0f ));
+					}
+				}
+			}
+			const size_t pos = (size_t)ny * nodes_w + nx0 + n;
+			// the last column of this thread is the first one of the next thread
+			if(  n < row_len - 1  ||  clip.xx >= canvas_w  ||  clip.xx % NODE != 0  ) {
+				cloud[pos] = c1[n];
+				mist[pos] = m1[n];
+			}
+			changed[row_len + n] = c1[n] != old_cloud[pos]  ||  m1[n] != old_mist[pos];
+		}
+
+		if(  ny > ny0  ) {
+			const int cell_y = (ny - 1) * NODE;
+			const int y0 = max( cell_y, clip.y );
+			const int y1 = min( cell_y + NODE, clip.yy );
+			for(  int n = 0;  n < row_len - 1;  n++  ) {
+				const int cell_x = (nx0 + n) * NODE;
+				const int x0 = max( cell_x, clip.x );
+				const int x1 = min( cell_x + NODE, clip.xx );
+				if(  changed[n]  ||  changed[n+1]  ||  changed[row_len+n]  ||  changed[row_len+n+1]  ) {
+					mark_rect_dirty_clip( x0, y0, x1 - 1, y1 - 1  CLIP_NUM_PAR );
+				}
+				const bool has_cloud = c0[n] | c0[n+1] | c1[n] | c1[n+1];
+				const bool has_mist = m0[n] | m0[n+1] | m1[n] | m1[n+1];
+				if(  !has_cloud  &&  !has_mist  ) {
+					continue;
+				}
+				for(  int y = y0;  y < y1;  y++  ) {
+					const int fy = y - cell_y;
+					const uint8 *threshold = bayer[y & 3];
+					PIXVAL *p = canvas + (size_t)y * canvas_w + x0;
+					// opacity * NODE
+					const int cl = c0[n] * (NODE - fy) + c1[n] * fy;
+					const int cr = c0[n+1] * (NODE - fy) + c1[n+1] * fy;
+					const int ml = m0[n] * (NODE - fy) + m1[n] * fy;
+					const int mr = m0[n+1] * (NODE - fy) + m1[n+1] * fy;
+					for(  int x = x0;  x < x1;  x++, p++  ) {
+						const int fx = x - cell_x;
+						// from (256 * NODE * NODE) to 32 steps
+						const int dither = threshold[x & 3] * (NODE * NODE / 2);
+						const uint32 c = (cl * (NODE - fx) + cr * fx + dither) / (8 * NODE * NODE);
+						const uint32 m = (ml * (NODE - fx) + mr * fx + dither) / (8 * NODE * NODE);
+						if(  c | m  ) {
+							uint32 color = spread( *p );
+							color = ((color * (32 - c)) >> 5) & spread_mask;
+							*p = unspread( (color * (32 - m) + mist_color * m) >> 5 );
+						}
+					}
+				}
+			}
+		}
+		// next row
+		uint8 *swap_row = c0; c0 = c1; c1 = swap_row;
+		swap_row = m0; m0 = m1; m1 = swap_row;
+		memcpy( &changed[0], &changed[row_len], row_len );
+	}
+}
+
+
+// ---------------------------------------------------------------- particles
+
+static inline void blend_pixel(int x, int y, uint32 color, int alpha, const clip_dimension &clip)
+{
+	if(  alpha > 0  &&  x >= clip.x  &&  x < clip.xx  &&  y >= clip.y  &&  y < clip.yy  ) {
+		PIXVAL &p = canvas[(size_t)y * canvas_w + x];
+		p = unspread( (spread( p ) * (32 - alpha) + color * alpha) >> 5 );
+	}
+}
+
+
+static uint32 lit_color(int r, int g, int b)
+{
+	return spread( get_system_color( (uint)fminf( 255.0f, r * light_r ), (uint)fminf( 255.0f, g * light_g ), (uint)fminf( 255.0f, b * light_b ) ) );
+}
+
+
+/// All movements depend only on the tile and the time, there is no state to keep.
+static void display_particle(uint32 seed, int xpos, int ypos, const clip_dimension &clip  CLIP_NUM_DEF)
+{
+	const uint32 r1 = hash_int( seed );
+	const uint32 r2 = hash_int( r1 + 1 );
+	const float a = (r1 & 0xFF) / 255.0f, b = ((r1 >> 8) & 0xFF) / 255.0f, c = ((r1 >> 16) & 0xFF) / 255.0f;
+	const float pi2 = (float)(2.0 * M_PI);
+
+	// start somewhere on the tile
+	float x = xpos + raster * (0.5f + (a - b) * 0.5f);
+	float y = ypos + raster * (0.5f + (a + b) * 0.25f);
+	const int size = max( 1, (raster + 24) / 48 );
+
+	if(  particle_type == PARTICLE_FIREFLY  ) {
+		const float t = (particle_time % 3600000) / 1000.0f;
+		const float blink = sinf( t * (1.2f + c * 0.8f) + a * pi2 );
+		if(  blink <= 0.0f  ) {
+			return;
+		}
+		x += raster * 0.25f * sinf( t * (0.25f + b * 0.2f) + c * pi2 );
+		y += raster * 0.12f * sinf( t * (0.37f + a * 0.2f) + b * pi2 ) - raster * 0.15f;
+		const uint32 color = spread( get_system_color( 210, 255, 90 ) );
+		const int px = (int)x, py = (int)y;
+		const int halo = size + max( 1, raster / 32 );
+		for(  int dy = -halo;  dy <= halo;  dy++  ) {
+			for(  int dx = -halo;  dx <= halo;  dx++  ) {
+				const float d = sqrtf( (float)(dx * dx + dy * dy) ) / (halo + 0.5f);
+				if(  d < 1.0f  ) {
+					blend_pixel( px + dx, py + dy, color, (int)(blink * 14.0f * (1.0f - d)), clip );
+				}
+			}
+		}
+		for(  int dy = 0;  dy < size;  dy++  ) {
+			for(  int dx = 0;  dx < size;  dx++  ) {
+				blend_pixel( px + dx, py + dy, color, (int)(blink * 32.0f), clip );
+			}
+		}
+		mark_rect_dirty_clip( px - halo, py - halo, px + halo, py + halo  CLIP_NUM_PAR );
+		return;
+	}
+
+	// everything else falls down
+	const bool snow = particle_type == PARTICLE_SNOW;
+	const uint32 duration = snow ? 5000 + (r2 & 0x7FF) : 6500 + (r2 & 0xFFF);
+	const float t = ((particle_time + (r2 >> 8)) % duration) / (float)duration; // 0..1
+	const float height = raster * (snow ? 1.1f : 0.55f);
+	const float drift = raster * (snow ? 0.3f : 0.55f);
+	const float sway = sinf( t * pi2 * (2.0f + c) + b * pi2 );
+	x += drift * t + sway * raster * (snow ? 0.02f : 0.05f);
+	y -= height * (1.0f - t);
+	const float fade = fminf( ramp( t, 0.0f, 0.1f ), 1.0f - ramp( t, 0.88f, 1.0f ) );
+	const int alpha = (int)(fade * (snow ? 26.0f : 32.0f));
+	if(  alpha <= 0  ) {
+		return;
+	}
+
+	uint32 color;
+	if(  snow  ) {
+		color = lit_color( 250, 252, 255 );
+	}
+	else if(  particle_type == PARTICLE_PETAL  ) {
+		color = r2 & 0x10 ? lit_color( 255, 196, 214 ) : lit_color( 255, 226, 234 );
+	}
+	else {
+		static const uint8 leaf_colors[4][3] = { { 214, 92, 30 }, { 232, 160, 40 }, { 186, 52, 30 }, { 160, 104, 44 } };
+		const uint8 *l = leaf_colors[(r2 >> 4) & 3];
+		color = lit_color( l[0], l[1], l[2] );
+	}
+	// leaves turn while they are falling
+	const int w = size + (!snow  &&  sway > 0.0f ? 1 : 0);
+	const int h = size;
+	const int px = (int)x, py = (int)y;
+	for(  int dy = 0;  dy < h;  dy++  ) {
+		for(  int dx = 0;  dx < w;  dx++  ) {
+			blend_pixel( px + dx, py + dy, color, alpha, clip );
+		}
+	}
+	mark_rect_dirty_clip( px, py, px + w - 1, py + h - 1  CLIP_NUM_PAR );
+}
+
+
+void visual_fx_t::display_overlay(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF)
+{
+	clip_dimension clip = display_get_clip_wh( CLIP_NUM_VAR );
+	clip.x  = max( clip.x, 0 );
+	clip.y  = max( clip.y, 0 );
+	clip.xx = min( clip.xx, canvas_w );
+	clip.yy = min( clip.yy, canvas_h );
+	if(  clip.x >= clip.xx  ||  clip.y >= clip.yy  ) {
+		return;
+	}
+	if(  cloud_level > 0.0f  ||  mist_level > 0.0f  ) {
+		display_clouds_and_mist( welt, clip  CLIP_NUM_PAR );
+	}
+	if(  particle_type == PARTICLE_NONE  ) {
+		return;
+	}
+
+	const viewport_t *viewport = welt->get_viewport();
+	const int i_off = viewport->get_world_position().x + viewport->get_viewport_ij_offset().x;
+	const int j_off = viewport->get_world_position().y + viewport->get_viewport_ij_offset().y;
+	const int dpy_width = display_get_width() / raster + 2;
+
+	for(  int y = y_min - 4;  y < y_max + 8;  y++  ) {
+		const int ypos = y * (raster / 4) + viewport->get_y_off();
+		for(  int x = -4 - ((y + dpy_width) & 1);  x * (raster / 2) + viewport->get_x_off() < lt_x + w + raster;  x += 2  ) {
+			const int xpos = x * (raster / 2) + viewport->get_x_off();
+			if(  xpos + 2 * raster <= lt_x  ) {
+				continue;
+			}
+			const koord k( ((y + x) >> 1) + i_off, ((y - x) >> 1) + j_off );
+			const grund_t *gr = welt->lookup_kartenboden( k );
+			if(  gr == NULL  ) {
+				continue;
+			}
+			const int yypos = ypos - tile_raster_scale_y( gr->get_hoehe() * TILE_HEIGHT_STEP, raster );
+			if(  yypos - raster >= clip.yy  ||  yypos + 2 * raster <= clip.y  ) {
+				continue;
+			}
+			const uint32 seed = hash_int( (uint32)(uint16)k.x | ((uint32)(uint16)k.y << 16) );
+			int count = 0;
+			switch(  particle_type  ) {
+				case PARTICLE_SNOW: {
+					const climate cl = welt->get_climate( k );
+					count = cl == desert_climate  ||  cl == tropic_climate ? 0 : 3;
+					break;
+				}
+				case PARTICLE_FIREFLY:
+					// near the water, but not above of the open sea
+					if(  !gr->is_water()  ) {
+						const int d = get_damp( k.x, k.y );
+						count = d > 40 ? 1 + (seed & 1) : (gr->find<baum_t>()  &&  (seed & 7) == 0);
+					}
+					break;
+				default:
+					count = gr->find<baum_t>() ? 2 + (seed & 1) : 0;
+					break;
+			}
+			for(  int i = 0;  i < count;  i++  ) {
+				display_particle( seed + i * 7919, xpos, yypos, clip  CLIP_NUM_PAR );
+			}
+		}
+	}
+}
+
+
+// ---------------------------------------------------------------- glow of lights
+
+// Everything brighter than the light of the night must be a lamp or a window. These pixels
+// are collected in small cells, blurred and added to the picture.
+static const int GLOW_CELL = 4;
+static float glow_level = 0.0f;
+static int glow_threshold = 255;
+static std::vector<uint16> glow_buffer, glow_temp, glow_wide; // three channels per cell
+static std::vector<uint8> glow_final[2];
+static int current_glow = 0;
+
+
+/// box blur of three interleaved channels
+static void blur_glow(const std::vector<uint16> &from, std::vector<uint16> &to, int count, int step, int lines, int line_step, int radius)
+{
+	const int size = 2 * radius + 1;
+	const uint32 factor = 65536 / size;
+	for(  int l = 0;  l < lines;  l++  ) {
+		for(  int channel = 0;  channel < 3;  channel++  ) {
+			const uint16 *src = &from[l * line_step * 3 + channel];
+			uint16 *dest = &to[l * line_step * 3 + channel];
+			const int s = step * 3;
+			uint32 sum = 0;
+			for(  int i = 0;  i < min( radius, count );  i++  ) {
+				sum += src[i * s];
+			}
+			for(  int i = 0;  i < count;  i++  ) {
+				if(  i + radius < count  ) {
+					sum += src[(i + radius) * s];
+				}
+				dest[i * s] = (uint16)min( 65535u, (uint32)(((uint64)sum * factor) >> 16) );
+				if(  i >= radius  ) {
+					sum -= src[(i - radius) * s];
+				}
+			}
+		}
+	}
+}
+
+
+static void display_glow()
+{
+	clip_dimension clip = display_get_clip_wh();
+	clip.x  = max( clip.x, 0 );
+	clip.y  = max( clip.y, 0 );
+	clip.xx = min( clip.xx, canvas_w );
+	clip.yy = min( clip.yy, canvas_h );
+	if(  clip.x >= clip.xx  ||  clip.y >= clip.yy  ) {
+		return;
+	}
+	const int w = (canvas_w + GLOW_CELL - 1) / GLOW_CELL;
+	const int h = (canvas_h + GLOW_CELL - 1) / GLOW_CELL;
+	const size_t values = (size_t)w * h * 3;
+	if(  glow_buffer.size() != values  ) {
+		glow_temp.assign( values, 0 );
+		glow_wide.assign( values, 0 );
+		glow_final[0].assign( values, 0 );
+		glow_final[1].assign( values, 0 );
+	}
+	glow_buffer.assign( values, 0 );
+	current_glow ^= 1;
+
+	const bool green6 = display_get_green_bits() == 6;
+	const int red_shift = green6 ? 11 : 10;
+	const int green_mask = green6 ? 0x3F : 0x1F;
+	const int green_scale = green6 ? 2 : 3;
+
+	for(  int y = clip.y;  y < clip.yy;  y++  ) {
+		const PIXVAL *p = canvas + (size_t)y * canvas_w;
+		uint16 *cells = &glow_buffer[(size_t)(y / GLOW_CELL) * w * 3];
+		for(  int x = clip.x;  x < clip.xx;  x++  ) {
+			const int r = ((p[x] >> red_shift) & 0x1F) << 3;
+			const int g = ((p[x] >> 5) & green_mask) << green_scale;
+			const int b = (p[x] & 0x1F) << 3;
+			const int excess = ((r * 2 + g * 5 + b) >> 3) - glow_threshold;
+			if(  excess > 0  ) {
+				uint16 *cell = cells + (x / GLOW_CELL) * 3;
+				const int weight = min( excess, 64 );
+				cell[0] += (r * weight) >> 6;
+				cell[1] += (g * weight) >> 6;
+				cell[2] += (b * weight) >> 6;
+			}
+		}
+	}
+
+	// a bright one close to the lamp, and a faint and wide one
+	const int radius = max( 1, raster / 64 );
+	const int wide_radius = max( 2, raster / 20 );
+	blur_glow( glow_buffer, glow_temp, w, 1, h, w, radius );
+	blur_glow( glow_temp, glow_buffer, h, w, w, 1, radius );
+	blur_glow( glow_buffer, glow_temp, w, 1, h, w, wide_radius );
+	blur_glow( glow_temp, glow_wide, h, w, w, 1, wide_radius );
+	blur_glow( glow_wide, glow_temp, w, 1, h, w, wide_radius / 2 + 1 );
+	blur_glow( glow_temp, glow_wide, h, w, w, 1, wide_radius / 2 + 1 );
+
+	std::vector<uint8> &glow = glow_final[current_glow];
+	const std::vector<uint8> &old = glow_final[current_glow ^ 1];
+	const int near_factor = (int)(glow_level * 22.0f);
+	const int wide_factor = (int)(glow_level * 72.0f);
+	for(  size_t i = 0;  i < values;  i++  ) {
+		glow[i] = (uint8)min( 150, (glow_buffer[i] * near_factor + glow_wide[i] * wide_factor) >> 8 );
+	}
+
+	static const uint8 bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+	const int green_max = green6 ? 63 : 31;
+	const int cx1 = (clip.xx - 1) / GLOW_CELL, cy1 = (clip.yy - 1) / GLOW_CELL;
+	for(  int cy = clip.y / GLOW_CELL;  cy <= cy1;  cy++  ) {
+		const size_t row = (size_t)cy * w * 3;
+		const size_t next_row = cy + 1 < h ? row + w * 3 : row;
+		const int y0 = max( cy * GLOW_CELL, clip.y );
+		const int y1 = min( (cy + 1) * GLOW_CELL, clip.yy );
+		for(  int cx = clip.x / GLOW_CELL;  cx <= cx1;  cx++  ) {
+			const int next = cx + 1 < w ? 3 : 0;
+			const uint8 *a = &glow[row + cx * 3], *c = &glow[next_row + cx * 3];
+			const uint8 *old_a = &old[row + cx * 3], *old_c = &old[next_row + cx * 3];
+			const int x0 = max( cx * GLOW_CELL, clip.x );
+			const int x1 = min( (cx + 1) * GLOW_CELL, clip.xx );
+			if(  memcmp( a, old_a, 3 + next )  ||  memcmp( c, old_c, 3 + next )  ) {
+				mark_rect_dirty_clip( x0, y0, x1 - 1, y1 - 1  CLIP_NUM_DEFAULT );
+			}
+			int any = 0;
+			for(  int i = 0;  i < 3 + next;  i++  ) {
+				any |= a[i] | c[i];
+			}
+			if(  any < 2  ) {
+				continue;
+			}
+			for(  int y = y0;  y < y1;  y++  ) {
+				const int fy = y - cy * GLOW_CELL;
+				PIXVAL *p = canvas + (size_t)y * canvas_w + x0;
+				int left[3], right[3];
+				for(  int i = 0;  i < 3;  i++  ) {
+					left[i]  = a[i] * (GLOW_CELL - fy) + c[i] * fy;
+					right[i] = a[i+next] * (GLOW_CELL - fy) + c[i+next] * fy;
+				}
+				for(  int x = x0;  x < x1;  x++, p++  ) {
+					const int fx = x - cx * GLOW_CELL;
+					const int dither = bayer[y & 3][x & 3];
+					int g[3];
+					for(  int i = 0;  i < 3;  i++  ) {
+						g[i] = (left[i] * (GLOW_CELL - fx) + right[i] * fx) / (GLOW_CELL * GLOW_CELL); // 0..255
+					}
+					// "screen": never brighter than white
+					const int pr = (*p >> red_shift) & 0x1F, pg = (*p >> 5) & green_mask, pb = *p & 0x1F;
+					const int nr = pr + (((31 - pr) * g[0] + dither * 16) >> 8);
+					const int ng = pg + (((green_max - pg) * g[1] + dither * 16) >> 8);
+					const int nb = pb + (((31 - pb) * g[2] + dither * 16) >> 8);
+					*p = (PIXVAL)((nr << red_shift) | (ng << 5) | nb);
+				}
+			}
+		}
+	}
+}
+
+
 // ---------------------------------------------------------------- setup
+
+// effects, which were part of the last picture
+static int last_effects = 0;
 
 bool visual_fx_t::begin_frame(karte_t *welt)
 {
 	shadows_on = false;
 	water_on = false;
-	if(  !(time_tint  ||  shadows  ||  water_sparkle)  ||  grund_t::underground_mode != grund_t::ugm_none  ) {
+	overlay_on = false;
+	glow_on = false;
+	if(  !(time_tint  ||  shadows  ||  water_sparkle  ||  night_glow  ||  cloud_shadows  ||  morning_mist  ||  particles)  ||  grund_t::underground_mode != grund_t::ugm_none  ) {
+		if(  last_effects  ) {
+			last_effects = 0;
+			mark_screen_dirty();
+		}
 		return false;
 	}
 
@@ -1038,13 +1671,88 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 		glint_brightness = (int)fminf( 32.0f, 22 * day + 32 * dusk + 13 * night );
 		water_on = true;
 	}
+
+	light_r = light_g = light_b = 1.0f;
+	const bool dark_nights = time_tint  ||  (env_t::night_shift  &&  fixed_hour < 0);
+	if(  dark_nights  ) {
+		light_r = light.r;
+		light_g = light.g;
+		light_b = light.b;
+	}
+	const float night = dark_nights ? light.lamps : 0.0f;
+	const uint32 ticks = welt->get_ticks();
+
+	// clouds and mist
+	cloud_level = cloud_shadows ? 1.0f - fminf( 1.0f, 2.0f * light.lamps ) : 0.0f;
+	mist_level = morning_mist ? fminf( ramp( hour, 4.0f, 5.5f ), 1.0f - ramp( hour, 7.5f, 9.5f ) ) : 0.0f;
+	if(  raster < 8  ) {
+		cloud_level = mist_level = 0.0f;
+	}
+	if(  cloud_level > 0.0f  ||  mist_level > 0.0f  ) {
+		if(  !noise_ready  ) {
+			build_noise();
+		}
+		// The noise repeats after 64 tiles. Move in small steps to update the screen less often.
+		const float t = (float)((ticks / 64) % 40960) / 40960.0f * 64.0f;
+		cloud_x = -4.0f * t * 2.0f;
+		cloud_y = -4.0f * t;
+		mist_x = 3.0f * t;
+		mist_y = -2.0f * t;
+		mist_color = spread( get_system_color( (uint)fminf( 255.0f, 235 * light_r ), (uint)fminf( 255.0f, 240 * light_g ), (uint)fminf( 255.0f, 248 * light_b ) ) );
+		nodes_w = (canvas_w - 1) / NODE + 2;
+		nodes_h = (canvas_h - 1) / NODE + 2;
+		const size_t nodes = (size_t)nodes_w * nodes_h;
+		if(  cloud_node[0].size() != nodes  ) {
+			for(  int i = 0;  i < 2;  i++  ) {
+				cloud_node[i].assign( nodes, 0 );
+				mist_node[i].assign( nodes, 0 );
+			}
+		}
+		current_node ^= 1;
+	}
+
+	// particles
+	particle_type = PARTICLE_NONE;
+	if(  particles  &&  raster >= 24  ) {
+		static const particle_t by_season[4] = { PARTICLE_FIREFLY, PARTICLE_LEAF, PARTICLE_SNOW, PARTICLE_PETAL };
+		particle_type = by_season[welt->get_season() & 3];
+		if(  particle_type == PARTICLE_FIREFLY  &&  night < 0.6f  ) {
+			particle_type = PARTICLE_NONE;
+		}
+		particle_time = ticks;
+	}
+	if(  mist_level > 0.0f  ||  particle_type == PARTICLE_FIREFLY  ) {
+		update_damp( welt );
+	}
+	overlay_on = cloud_level > 0.0f  ||  mist_level > 0.0f  ||  particle_type != PARTICLE_NONE;
+
+	// glow
+	if(  night_glow  &&  night > 0.0f  ) {
+		glow_level = night;
+		const float dim = powf( 0.75f, env_t::daynight_level );
+		const float brightness = (light.r * 2.0f + light.g * 5.0f + light.b) / 8.0f * dim;
+		glow_threshold = (int)(brightness * 265.0f) + 15;
+		glow_on = glow_threshold < 240;
+	}
+
+	// the old picture must be replaced, when an effect starts or ends
+	const int effects = shadows_on + water_on * 2 + (cloud_level > 0.0f) * 4 + (mist_level > 0.0f) * 8 + glow_on * 16;
+	if(  effects != last_effects  ) {
+		last_effects = effects;
+		mark_screen_dirty();
+	}
 	return time_tint;
 }
 
 
 void visual_fx_t::end_frame()
 {
+	if(  glow_on  ) {
+		display_glow();
+	}
 	// other views, e.g. in windows, are drawn without effects
+	overlay_on = false;
+	glow_on = false;
 	shadows_on = false;
 	water_on = false;
 }

@@ -188,7 +188,7 @@ void main_view_t::display(bool force_dirty)
 	if( grund_t::underground_mode ) {
 		display_fillbox_wh_rgb(clip_rr.x, clip_rr.y, clip_rr.w, clip_rr.h, color_idx_to_rgb(COL_BLACK), force_dirty);
 	}
-	else if( welt->is_background_dirty()  &&  outside_visible  ) {
+	else if( (welt->is_background_dirty()  ||  visual_fx_t::needs_background())  &&  outside_visible  ) {
 		// we check if background will be visible, no need to clear screen if it's not.
 		display_background(clip_rr.x, clip_rr.y, clip_rr.w, clip_rr.h, force_dirty);
 		welt->unset_background_dirty();
@@ -608,6 +608,10 @@ void main_view_t::display_region( koord lt, koord wh, sint16 y_min, sint16 y_max
 			}
 		}
 	}
+	if(  visual_fx_t::overlay_active()  ) {
+		visual_fx_t::display_overlay( welt, lt.x, wh.x, y_min, y_max  CLIP_NUM_PAR );
+	}
+
 #ifdef MULTI_THREAD
 	// show thread as paused when finished
 	if(  threaded  ) {

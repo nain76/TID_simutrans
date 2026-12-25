@@ -65,6 +65,10 @@ enum {
 	IDBTN_TIME_TINT,
 	IDBTN_SHADOWS,
 	IDBTN_WATER_SPARKLE,
+	IDBTN_NIGHT_GLOW,
+	IDBTN_CLOUD_SHADOWS,
+	IDBTN_MORNING_MIST,
+	IDBTN_PARTICLES,
 	COLORS_MAX_BUTTONS, 
 };
 
@@ -277,6 +281,19 @@ map_settings_t::map_settings_t()
 
 	buttons[ IDBTN_WATER_SPARKLE ].init( button_t::square_state, "Sparkling water" );
 	add_component( buttons + IDBTN_WATER_SPARKLE, 2 );
+
+	buttons[ IDBTN_NIGHT_GLOW ].init( button_t::square_state, "Glowing lights at night" );
+	add_component( buttons + IDBTN_NIGHT_GLOW, 2 );
+
+	buttons[ IDBTN_CLOUD_SHADOWS ].init( button_t::square_state, "Shadows of clouds" );
+	add_component( buttons + IDBTN_CLOUD_SHADOWS, 2 );
+
+	buttons[ IDBTN_MORNING_MIST ].init( button_t::square_state, "Morning mist" );
+	add_component( buttons + IDBTN_MORNING_MIST, 2 );
+
+	buttons[ IDBTN_PARTICLES ].init( button_t::square_state, "Seasonal particles" );
+	buttons[ IDBTN_PARTICLES ].set_tooltip( "Petals in spring, fireflies in summer, leaves in autumn and snow in winter." );
+	add_component( buttons + IDBTN_PARTICLES, 2 );
 
 	buttons[ IDBTN_SHADOWS ].init( button_t::square_state, "Drop shadows" );
 	buttons[ IDBTN_SHADOWS ].set_tooltip( "Buildings, trees and vehicles cast shadows on the ground." );
@@ -1035,6 +1052,22 @@ bool color_gui_t::action_triggered( gui_action_creator_t *comp, value_t p)
 		visual_fx_t::water_sparkle ^= 1;
 		visual_fx_t::save_settings();
 		break;
+	case IDBTN_NIGHT_GLOW:
+		visual_fx_t::night_glow ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_CLOUD_SHADOWS:
+		visual_fx_t::cloud_shadows ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_MORNING_MIST:
+		visual_fx_t::morning_mist ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_PARTICLES:
+		visual_fx_t::particles ^= 1;
+		visual_fx_t::save_settings();
+		break;
 	default:
 		assert( 0 );
 	}
@@ -1084,6 +1117,10 @@ void color_gui_t::draw(scr_coord pos, scr_size size)
 	buttons[IDBTN_TIME_TINT].pressed = visual_fx_t::time_tint;
 	buttons[IDBTN_SHADOWS].pressed = visual_fx_t::shadows;
 	buttons[IDBTN_WATER_SPARKLE].pressed = visual_fx_t::water_sparkle;
+	buttons[IDBTN_NIGHT_GLOW].pressed = visual_fx_t::night_glow;
+	buttons[IDBTN_CLOUD_SHADOWS].pressed = visual_fx_t::cloud_shadows;
+	buttons[IDBTN_MORNING_MIST].pressed = visual_fx_t::morning_mist;
+	buttons[IDBTN_PARTICLES].pressed = visual_fx_t::particles;
 
 	// All components are updated, now draw them...
 	gui_frame_t::draw(pos, size);
