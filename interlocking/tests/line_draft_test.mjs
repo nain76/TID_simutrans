@@ -180,3 +180,19 @@ if (process.argv[2]) {
 	fs.writeFileSync(process.argv[2], out.join("") + "</svg>");
 }
 console.log(`PASS: line panel draft: shortened, stations (boxes / platform marks / names), windows by side and direction, branch, clock; blocks, train numbers in windows / boxes by direction, routes, colour rules, a diagonal as one line, turning, single track, long lines cut, very large network, unsafe expressions (${parts.length} parts)`);
+
+// the tracks of one company with the trains of every company on them (乗り入れ)
+{
+	const src = fs.readFileSync(new URL("../panel/traffic.js", import.meta.url), "utf8");
+	run(`let networkCompany = "";` + src.slice(src.indexOf("let networkShownCache"), src.indexOf("function trackOwnerName")));
+	context.net = { tiles: [{ p: [0, 0, 0], r: 2, o: 2 }, { p: [1, 0, 0], r: 10, o: 2 }, { p: [2, 0, 0], r: 8, o: 3 }],
+		convoys: [{ id: 1, owner: 3, pos: [2, 0, 0], occupied: [[2, 0, 0], [1, 0, 0]] }, { id: 2, owner: 3, pos: [2, 0, 0], occupied: [[2, 0, 0]] }], track_count: 3 };
+	assert.equal(run("networkShown(net)"), context.net, "all the companies: the network as it is");
+	const v = run(`networkCompany = "2"; networkShown(net)`);
+	assert.deepEqual(v.tiles.map(t => t.p[0]), [0, 1], "company 2: its tracks only");
+	assert.equal(v.track_count, 2);
+	assert.deepEqual(v.convoys.map(c => c.id), [1], "the train of company 3 on its tracks is shown, the other not");
+	assert.deepEqual(v.convoys[0].pos, [1, 0, 0], "placed on the shown part of it");
+	assert.equal(run("networkShown(net)"), v, "kept while nothing changes");
+	console.log("PASS company filter");
+}

@@ -78,6 +78,15 @@ try {
 	const shown = await page.$$eval("#lineMap .train text", ts => ts.map(t => t.textContent));
 	check(shown.includes(number), `the train's number is shown in a window or a box (${shown.join(" / ")}; expected ${number})`);
 	check(await page.$$eval("#lineMap line", ls => ls.some(l => l.getAttribute("stroke") === "#ff3b30" && !l.classList.contains("lnroute"))), "its block is red");
+	// the company of the tracks and of the trains: another company's tracks only (none here) hide the train from the
+	// list and the map, a line panel shown still has it (the trains of other companies run on a company's tracks)
+	check(await page.evaluate(() => network.tiles.every(t => typeof t.o === "number") && typeof network.convoys[0].owner === "number"), "the tracks and the trains carry their company");
+	await page.evaluate(() => { networkCompany = String(network.tiles[0].o + 1); renderNetwork(); });
+	check((await page.textContent("#networkTrains")).includes("列車はいません"), "the tracks of another company: no train in the list");
+	check(await page.$$eval("#lineMap .train", ts => ts.length > 0), "the line panel still shows the train");
+	await page.evaluate(() => { networkCompany = String(network.tiles[0].o); renderNetwork(); });
+	check(!(await page.textContent("#networkTrains")).includes("列車はいません"), "its own company's tracks: the train is listed");
+	await page.evaluate(() => { networkCompany = ""; renderNetwork(); });
 	if (shots) await page.screenshot({ path: path.join(shots, "line_run_2_train.png") });
 	// it reaches the platform of A: the number box of that track
 	await page.waitForFunction(() => [...document.querySelectorAll("#lineMap .train")].some(g => lnPartsShown()[Number(g.dataset.lnpart)]?.t === "B"), null, { timeout: 90000 }).catch(() => {});

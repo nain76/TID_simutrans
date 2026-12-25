@@ -251,6 +251,7 @@ void il_query::get_network_json(cbuffer_t &buf, koord3d seed, bool with_tiles)
 		mix(todo[i]->get_halt().is_bound() ? 1 : 0);
 		const signal_t *s = todo[i]->find<signal_t>();
 		mix(s ? s->get_dir() : 0);
+		mix((uint8)ways[i]->get_owner_nr());
 	}
 	const uint32 seconds = (uint32)(((uint64)(welt->get_ticks() % welt->ticks_per_world_month) * 86400) / welt->ticks_per_world_month);
 	buf.printf("{\"type\":\"network\",\"time\":\"%02u:%02u:%02u\",\"seconds\":%u,\"track_count\":%u,\"tiles_sig\":%u,\"convoys\":[",
@@ -273,6 +274,8 @@ void il_query::get_network_json(cbuffer_t &buf, koord3d seed, bool with_tiles)
 		// the direction the head of the train goes (for the train number windows of a line panel)
 		buf.printf(",\"dir\":%u", (unsigned)c->front()->get_direction());
 		buf.printf(",\"cars\":%u", (unsigned)c->get_vehicle_count());
+		// the company of the train (a company's tracks show the trains of the others running on them, too)
+		buf.printf(",\"owner\":%d", c->get_owner() ? c->get_owner()->get_player_nr() : -1);
 		// the name of its schedule (line) in the game, if it runs on one
 		if(  c->get_line().is_bound()  ) {
 			buf.append(",\"line\":"); append_json_string(buf, c->get_line()->get_name());
@@ -343,7 +346,7 @@ void il_query::get_network_json(cbuffer_t &buf, koord3d seed, bool with_tiles)
 		const ribi_t::ribi r = ways[i]->get_ribi_unmasked();
 		if(  i  ) buf.append(",");
 		buf.append("{\"p\":"); append_json_pos(buf, g->get_pos());
-		buf.printf(",\"r\":%u", (unsigned)r);
+		buf.printf(",\"r\":%u,\"o\":%d", (unsigned)r, (int)ways[i]->get_owner_nr());
 		if(  g->get_halt().is_bound()  ) {
 			buf.append(",\"halt\":"); append_json_string(buf, g->get_halt()->get_name());
 		}

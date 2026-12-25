@@ -884,7 +884,7 @@ async function createLine(name, data) {
 		const x1 = Math.min(a[0], b[0]), x2 = Math.max(a[0], b[0]), y1 = Math.min(a[1], b[1]), y2 = Math.max(a[1], b[1]);
 		const name = lnPick.name;
 		lnPick = null;
-		createLine(name, Object.assign({}, network, { tiles: network.tiles.filter(t => t.p[0] >= x1 && t.p[0] <= x2 && t.p[1] >= y1 && t.p[1] <= y2) }));
+		createLine(name, Object.assign({}, networkShown(), { tiles: networkShown().tiles.filter(t => t.p[0] >= x1 && t.p[0] <= x2 && t.p[1] >= y1 && t.p[1] <= y2) }));
 	});
 })();
 document.getElementById("lineBar").addEventListener("change", (e) => {
@@ -927,7 +927,7 @@ document.getElementById("lineBar").addEventListener("click", async (e) => {
 		lineView = "map";
 		renderNetwork();
 	}
-	else if (c === "pickall" && lnPick) { const name = lnPick.name; lnPick = null; createLine(name, network); }
+	else if (c === "pickall" && lnPick) { const name = lnPick.name; lnPick = null; createLine(name, networkShown()); }
 	else if (c === "pickcancel") { lnPick = null; renderNetwork(); }
 	else if (c === "label") return;
 	else if (c === "edit" && ln) { const parts = lineParts(ln); if (parts) startLineEdit(ln, parts); }
@@ -955,7 +955,7 @@ document.getElementById("lineBar").addEventListener("click", async (e) => {
 	else if (c === "undo" || c === "redo") lnUndo(c === "redo");
 	else if (c === "draft") {
 		if (!confirm("線路から下書きを作り直しますか？編集した内容は消えます。")) return;
-		lnEdit.parts = makeLineDraft(network); lnEdit.sel = -1; lnEdit.dirty = true; renderNetwork();
+		lnEdit.parts = makeLineDraft(networkShown()); lnEdit.sel = -1; lnEdit.dirty = true; renderNetwork();
 	}
 	else if (c === "cancel") {
 		if (lnEdit.dirty && !confirm("編集した内容を捨てますか？")) return;
