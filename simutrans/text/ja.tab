@@ -483,6 +483,20 @@ vh_title
 1台/両が留置されています。
 100 km/h = %i tiles/month
 100 km/h = %i タイル/月
+Time of day colors
+時間帯で光の色を変える
+Golden light at sunrise and sunset, blue nights.
+朝夕は金色の光、夜は青い光になります。
+Sparkling water
+水面のきらめき
+Drop shadows
+影を落とす
+Buildings, trees and vehicles cast shadows on the ground.
+建物・木・車両の影が地面に落ちます。
+Shadow strength (%)
+影の濃さ (%)
+Fixed hour of the light (-1: off)
+光の時刻を固定 (-1: しない)
 1LIGHT_CHOOSE
 明るさ:
 1WORLD_CHOOSE

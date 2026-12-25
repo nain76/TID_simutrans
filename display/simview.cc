@@ -10,6 +10,7 @@
 #include "simview.h"
 #include "simgraph.h"
 #include "viewport.h"
+#include "visual_fx.h"
 
 #include "../simticker.h"
 #include "../simdebug.h"
@@ -157,7 +158,10 @@ void main_view_t::display(bool force_dirty)
 
 	// change to night mode?
 	// images will be recalculated only, when there has been a change, so we set always
-	if(grund_t::underground_mode == grund_t::ugm_all) {
+	if(  visual_fx_t::begin_frame(welt)  ) {
+		// light was already set
+	}
+	else if(grund_t::underground_mode == grund_t::ugm_all) {
 		display_day_night_shift(0);
 	}
 	else if(!env_t::night_shift) {
@@ -282,6 +286,8 @@ void main_view_t::display(bool force_dirty)
 	clear_all_poly_clip();
 	display_region(koord(clip_rr.x, clip_rr.y), koord(clip_rr.w, clip_rr.h), y_min, dpy_height + 4 * 4, false );
 #endif
+
+	visual_fx_t::end_frame();
 
 	// and finally overlays (station coverage and signs)
 	bool plotted = false; // display overlays even on very large mountains
@@ -479,6 +485,11 @@ void main_view_t::display_region( koord lt, koord wh, sint16 y_min, sint16 y_max
 				y_max++;
 			}
 		}
+	}
+
+	// shadows fall on the ground, but are covered by everything standing on it
+	if(  visual_fx_t::shadows_active()  ) {
+		visual_fx_t::display_shadows( welt, lt.x, wh.x, y_min, y_max  CLIP_NUM_PAR );
 	}
 
 	// and then things (and other ground)

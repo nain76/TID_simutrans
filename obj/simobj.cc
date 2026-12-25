@@ -190,6 +190,23 @@ void obj_t::rdwr(loadsave_t *file)
 }
 
 
+void obj_t::add_display_offset(int &xpos, int &ypos, const sint16 raster_width) const
+{
+	if (vehicle_base_t const* const v = obj_cast<vehicle_base_t>(this)) {
+		// vehicles need finer steps to appear smoother
+		v->get_screen_offset( xpos, ypos, raster_width );
+	}
+	if(  vehicle_t const* const vt = obj_cast<vehicle_t>(this)  ) {
+		// vehicles may need extra offset.
+		koord offset = repositioning_t::get_instance().get_offset(vt->get_desc()->get_name());
+		xpos += tile_raster_scale_x(offset.x, raster_width);
+		ypos += tile_raster_scale_y(offset.y, raster_width);
+	}
+	xpos += tile_raster_scale_x(get_xoff(), raster_width);
+	ypos += tile_raster_scale_y(get_yoff(), raster_width);
+}
+
+
 /**
  * draw the object
  * the dirty-flag is reset from objlist_t::display_obj_fg, or objlist_t::display_overlay when multithreaded
@@ -202,19 +219,8 @@ void obj_t::display(int xpos, int ypos  CLIP_NUM_DEF) const
 		const int raster_width = get_current_tile_raster_width();
 		const bool is_dirty = get_flag(obj_t::dirty);
 
-		if (vehicle_base_t const* const v = obj_cast<vehicle_base_t>(this)) {
-			// vehicles need finer steps to appear smoother
-			v->get_screen_offset( xpos, ypos, raster_width );
-		}
 		vehicle_t const* const vt = obj_cast<vehicle_t>(this);
-		if(  vt  ) {
-			// vehicles may need extra offset.
-			koord offset = repositioning_t::get_instance().get_offset(vt->get_desc()->get_name());
-			xpos += tile_raster_scale_x(offset.x, raster_width);
-			ypos += tile_raster_scale_y(offset.y, raster_width);
-		}
-		xpos += tile_raster_scale_x(get_xoff(), raster_width);
-		ypos += tile_raster_scale_y(get_yoff(), raster_width);
+		add_display_offset( xpos, ypos, raster_width );
 
 		// Determine if this vehicle should use its convoy's line color
 		uint8 line_colour = 0;

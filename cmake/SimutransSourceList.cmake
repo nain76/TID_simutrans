@@ -81,6 +81,7 @@ target_sources(simutrans PRIVATE
 		descriptor/way_desc.cc
 		display/font.cc
 		display/simview.cc
+		display/visual_fx.cc
 		display/viewport.cc
 		finder/placefinder.cc
 		freight_list_sorter.cc

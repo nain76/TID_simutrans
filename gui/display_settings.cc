@@ -16,6 +16,7 @@
 #include "../obj/baum.h"
 #include "../obj/zeiger.h"
 #include "../display/simgraph.h"
+#include "../display/visual_fx.h"
 #include "../simmenu.h"
 #include "../simtool.h"
 #include "../player/simplay.h"
@@ -61,6 +62,9 @@ enum {
 	IDBTN_SHOW_ONLY_OWN_VEHICLE_STATES,
 	IDBTN_PROHIBIT_ONE_TILE_WAY,
 	IDBTN_ALWAYS_ALLOW_CLOSED_DIAGONAL,
+	IDBTN_TIME_TINT,
+	IDBTN_SHADOWS,
+	IDBTN_WATER_SPARKLE,
 	COLORS_MAX_BUTTONS, 
 };
 
@@ -266,6 +270,28 @@ map_settings_t::map_settings_t()
 	brightness.add_listener( this );
 	add_component( &brightness );
 
+	// Visual effects
+	buttons[ IDBTN_TIME_TINT ].init( button_t::square_state, "Time of day colors" );
+	buttons[ IDBTN_TIME_TINT ].set_tooltip( "Golden light at sunrise and sunset, blue nights." );
+	add_component( buttons + IDBTN_TIME_TINT, 2 );
+
+	buttons[ IDBTN_WATER_SPARKLE ].init( button_t::square_state, "Sparkling water" );
+	add_component( buttons + IDBTN_WATER_SPARKLE, 2 );
+
+	buttons[ IDBTN_SHADOWS ].init( button_t::square_state, "Drop shadows" );
+	buttons[ IDBTN_SHADOWS ].set_tooltip( "Buildings, trees and vehicles cast shadows on the ground." );
+	add_component( buttons + IDBTN_SHADOWS, 2 );
+
+	new_component<gui_label_t>( "Shadow strength (%)" );
+	shadow_strength.init( visual_fx_t::shadow_strength, visual_fx_t::MIN_SHADOW_STRENGTH, visual_fx_t::MAX_SHADOW_STRENGTH, 5 );
+	shadow_strength.add_listener( this );
+	add_component( &shadow_strength );
+
+	new_component<gui_label_t>( "Fixed hour of the light (-1: off)" );
+	light_hour.init( visual_fx_t::fixed_hour, -1, 23 );
+	light_hour.add_listener( this );
+	add_component( &light_hour );
+
 	// Scroll inverse checkbox
 	buttons[ IDBTN_SCROLL_INVERSE ].init( button_t::square_state, "4LIGHT_CHOOSE" );
 	add_component( buttons + IDBTN_SCROLL_INVERSE, 2 );
@@ -315,6 +341,14 @@ bool map_settings_t::action_triggered( gui_action_creator_t *comp, value_t v )
 	// Brightness edit
 	if( &brightness == comp ) {
 		env_t::daynight_level = (sint8)v.i;
+	}
+	else if( &shadow_strength == comp ) {
+		visual_fx_t::shadow_strength = v.i;
+		visual_fx_t::save_settings();
+	}
+	else if( &light_hour == comp ) {
+		visual_fx_t::fixed_hour = v.i;
+		visual_fx_t::save_settings();
 	}
 	// Scroll speed edit
 	else if( &scrollspeed == comp ) {
@@ -989,6 +1023,18 @@ bool color_gui_t::action_triggered( gui_action_creator_t *comp, value_t p)
 		env_t::always_allow_closed_diagonal ^= 1;
 		tool_build_way_t::update_allow_closed_diagonal();
 		break;
+	case IDBTN_TIME_TINT:
+		visual_fx_t::time_tint ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_SHADOWS:
+		visual_fx_t::shadows ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_WATER_SPARKLE:
+		visual_fx_t::water_sparkle ^= 1;
+		visual_fx_t::save_settings();
+		break;
 	default:
 		assert( 0 );
 	}
@@ -1034,6 +1080,10 @@ void color_gui_t::draw(scr_coord pos, scr_size size)
 	buttons[IDBTN_ONEWAY_RIBI_ONLY].enable(skinverwaltung_t::ribi_arrow!=NULL);
 	buttons[IDBTN_PROHIBIT_ONE_TILE_WAY].pressed = env_t::prohibit_one_tile_way;
 	buttons[IDBTN_ALWAYS_ALLOW_CLOSED_DIAGONAL].pressed = env_t::always_allow_closed_diagonal;
+
+	buttons[IDBTN_TIME_TINT].pressed = visual_fx_t::time_tint;
+	buttons[IDBTN_SHADOWS].pressed = visual_fx_t::shadows;
+	buttons[IDBTN_WATER_SPARKLE].pressed = visual_fx_t::water_sparkle;
 
 	// All components are updated, now draw them...
 	gui_frame_t::draw(pos, size);

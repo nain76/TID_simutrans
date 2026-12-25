@@ -104,6 +104,29 @@ void display_day_night_shift(int)
 {
 }
 
+void display_set_light(int, int, int, int)
+{
+}
+
+const PIXVAL *display_get_base_image_data(image_id)
+{
+	return NULL;
+}
+
+PIXVAL *display_get_framebuffer()
+{
+	return NULL;
+}
+
+uint8 display_get_green_bits()
+{
+	return 6;
+}
+
+void display_img_shade(const image_id, scr_coord_val, scr_coord_val  CLIP_NUM_DEF_NOUSE)
+{
+}
+
 void display_set_player_color_scheme(const int, const uint8, const uint8)
 {
 }

@@ -46,6 +46,7 @@
 
 #include "sys/simsys.h"
 #include "display/simgraph.h"
+#include "display/visual_fx.h"
 #include "simevent.h"
 
 #include "simversion.h"
@@ -717,6 +718,8 @@ int simu_main(int argc, char** argv)
 	sint16 disp_width = 0;
 	sint16 disp_height = 0;
 	sint16 fullscreen = WINDOWED;
+
+	visual_fx_t::load_settings();
 
 	// continue parsing
 	dr_chdir( env_t::data_dir );

@@ -55,6 +55,8 @@ public:
 	gui_numberinput_t
 		inp_underground_level,
 		brightness,
+		shadow_strength,
+		light_hour,
 		scrollspeed;
 	map_settings_t();
 	bool action_triggered( gui_action_creator_t *comp, value_t v ) OVERRIDE;

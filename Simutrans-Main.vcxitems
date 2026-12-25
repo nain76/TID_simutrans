@@ -125,6 +125,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)descriptor\reader\xref_reader.cc" />
     <ClCompile Include="$(MSBuildThisFileDirectory)display\font.cc" />
     <ClCompile Include="$(MSBuildThisFileDirectory)display\simview.cc" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)display\visual_fx.cc" />
     <ClCompile Include="$(MSBuildThisFileDirectory)display\viewport.cc" />
     <ClCompile Include="$(MSBuildThisFileDirectory)finder\placefinder.cc" />
     <ClCompile Include="$(MSBuildThisFileDirectory)gui\ai_option_t.cc" />
@@ -494,6 +495,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)display\simgraph.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)display\simimg.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)display\simview.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)display\visual_fx.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)display\viewport.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)finder\building_placefinder.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)finder\placefinder.h" />

@@ -367,6 +367,7 @@ SOURCES += descriptor/way_desc.cc
 SOURCES += display/font.cc
 SOURCES += display/simgraph$(COLOUR_DEPTH).cc
 SOURCES += display/simview.cc
+SOURCES += display/visual_fx.cc
 SOURCES += display/viewport.cc
 SOURCES += finder/placefinder.cc
 SOURCES += freight_list_sorter.cc
