@@ -17,6 +17,7 @@
 #include "mcp_tools.h"
 #include "mcp_server.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -29,8 +30,10 @@
 #include "../display/simgraph.h"
 #include "../utils/cbuffer_t.h"
 #include "../utils/plainstring.h"
+#include "../pathes.h"
 #include "../simconst.h"
 #include "../simworld.h"
+#include "../display/film.h"
 #include "../boden/grund.h"
 #include "../obj/simobj.h"
 #include "../player/simplay.h"
@@ -340,6 +343,33 @@ static std::string tool_export_minimap(karte_t *welt, const std::string &args_js
 }
 
 
+// Records a film from a script (see display/film.h). Only plain file names are
+// accepted, everything is written to the screenshot folder of the user.
+static std::string tool_record_film(karte_t *welt, const std::string &args_json)
+{
+	if (!welt) {
+		return text_content("{\"error\":\"world not ready\"}");
+	}
+	const std::string script = mcp_server_t::json_get_string(args_json, "script");
+	std::string name = mcp_server_t::json_get_string(args_json, "name");
+	if (name.empty()) {
+		name = "film";
+	}
+	for (size_t i = 0; i < name.size(); i++) {
+		if (!isalnum((unsigned char)name[i]) && name[i] != '_' && name[i] != '-') {
+			return text_content("{\"error\":\"name may only contain letters, digits, _ and -\"}");
+		}
+	}
+	const bool preview = mcp_server_t::json_get_raw(args_json, "preview") == "true";
+	const std::string out = std::string(env_t::user_dir) + SCREENSHOT_PATH_X + name + ".mp4";
+	std::string error;
+	if (!film_t::record(welt, script, out, preview, error)) {
+		return text_content("{\"error\":" + jstr(error) + "}");
+	}
+	return text_content("{\"result\":" + jstr(preview ? out.substr(0, out.size() - 4) + "_shot01.png, ..." : out) + "}");
+}
+
+
 // ---------------------------------------------------------------------------
 // Tool registry
 // ---------------------------------------------------------------------------
@@ -392,6 +422,31 @@ static const tool_def_t TOOL_DEFS[] = {
 		                 "PAX_DEST, OWNER, LINES, LEVEL, WAITCHANGE, HIDE_CONTOUR, CLIMATES, CITIZENS, CITY_GROWTH, LABELS\"}"
 		 "},"
 		 "\"additionalProperties\":false}"
+	},
+	{
+		"record_film",
+		"Record a video of the map (mp4, needs ffmpeg) into the screenshot folder and return its path. "
+		"The game keeps running while recording; windows are hidden. The call returns when the film is complete, "
+		"which may take minutes, so use preview=true first: it only saves one png per shot (NAME_shot01.png, ...). "
+		"The script has one line per shot, e.g.:\n"
+		"size 1280x720\n"
+		"fps 30\n"
+		"shot seconds=6 at=town:largest zoom=0.5-0.8 hour=17-18.5 scene=sunset text=\"Caption\"\n"
+		"shot seconds=8 at=convoy:best zoom=1.2 scene=night fade=0.5\n"
+		"at/to: town:, station:, convoy: with a name or number, or town:largest, station:busiest, convoy:best, convoy:longest, "
+		"or tile:x,y; a convoy is followed, 'to' moves the camera from 'at' to it. zoom 0.125-4 (1 = original size; a-b changes it), "
+		"move=x,y in tiles on the screen, speed = game speed, fade = seconds, "
+		"wait = run the game unseen before the shot, either seconds or until the convoy of 'at' is near a place like tile:x,y. "
+		"scene: mist, day, model, sunset, night, rain, fireworks, old; single effects with =0 or =1: "
+		"tint shadows sparkle glow clouds mist particles reflections shafts lights rain fireworks; "
+		"style = none, vivid, film, miniature, sepia. Not available in network games.",
+		"{\"type\":\"object\","
+		 "\"properties\":{"
+		   "\"script\":{\"type\":\"string\",\"description\":\"the film script\"},"
+		   "\"name\":{\"type\":\"string\",\"description\":\"file name without extension; letters, digits, _ and - only\"},"
+		   "\"preview\":{\"type\":\"boolean\",\"description\":\"only save one picture per shot\"}"
+		 "},"
+		 "\"required\":[\"script\"]}"
 	},
 	{
 		"get_tile_info",
@@ -462,6 +517,10 @@ std::string mcp_tools::tools_call(const std::string &name,
 
 	if (name == "export_minimap") {
 		return tool_export_minimap(welt, args_json);
+	}
+
+	if (name == "record_film") {
+		return tool_record_film(welt, args_json);
 	}
 
 	if (name == "get_tile_info") {

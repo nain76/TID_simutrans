@@ -59,6 +59,7 @@ bool visual_fx_t::fireworks_on = false;
 bool visual_fx_t::ui_hidden = false;
 bool visual_fx_t::photo_requested = false;
 uint32 visual_fx_t::settings_revision = 0;
+float visual_fx_t::film_hour = -1.0f;
 
 
 static std::string get_settings_path()
@@ -190,6 +191,9 @@ void visual_fx_t::shade_pixels(PIXVAL *, size_t, int) {}
 
 // the day is divided in this many steps, for each of them the light is constant
 static const int STEPS_PER_DAY = 96;
+// films use smaller steps to be smooth; these steps start at FIRST_FILM_STEP
+static const int FILM_STEPS_PER_HOUR = 30;
+static const int FIRST_FILM_STEP = 1000;
 
 struct light_key_t {
 	float hour;
@@ -247,6 +251,9 @@ static float ramp(float x, float zero, float one)
 // Same clock as main_view_t::display()
 static int get_day_step(karte_t *welt)
 {
+	if(  visual_fx_t::film_hour >= 0.0f  ) {
+		return FIRST_FILM_STEP + (int)(visual_fx_t::film_hour * FILM_STEPS_PER_HOUR);
+	}
 	if(  visual_fx_t::fixed_hour >= 0  ) {
 		return visual_fx_t::fixed_hour * STEPS_PER_DAY / 24;
 	}
@@ -2762,12 +2769,12 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 	static sint32 last_fixed_hour = -1;
 	const int new_step = get_day_step( welt );
 	const uint32 now = dr_time();
-	if(  new_step != day_step  &&  (day_step < 0  ||  now - last_change >= 250  ||  fixed_hour != last_fixed_hour)  ) {
+	if(  new_step != day_step  &&  (day_step < 0  ||  now - last_change >= 250  ||  fixed_hour != last_fixed_hour  ||  film_hour >= 0.0f)  ) {
 		day_step = new_step;
 		last_change = now;
 		last_fixed_hour = fixed_hour;
 	}
-	const float hour = day_step * (24.0f / STEPS_PER_DAY);
+	const float hour = day_step >= FIRST_FILM_STEP ? (day_step - FIRST_FILM_STEP) / (float)FILM_STEPS_PER_HOUR : day_step * (24.0f / STEPS_PER_DAY);
 	const light_key_t light = get_light( hour );
 
 	if(  time_tint  ) {

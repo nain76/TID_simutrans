@@ -82,6 +82,7 @@ target_sources(simutrans PRIVATE
 		display/font.cc
 		display/simview.cc
 		display/visual_fx.cc
+		display/film.cc
 		display/viewport.cc
 		finder/placefinder.cc
 		freight_list_sorter.cc

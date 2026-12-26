@@ -4,6 +4,9 @@
  */
 
 #include "photo_mode.h"
+
+#include <string.h>
+
 #include "simwin.h"
 #include "components/gui_label.h"
 #include "../simworld.h"
@@ -12,6 +15,7 @@
 
 
 struct scene_t {
+	const char *id;   // for scripts
 	const char *name;
 	visual_fx_t::settings_t settings;
 };
@@ -19,19 +23,31 @@ struct scene_t {
 // tint, shadows, sparkle, glow, clouds, mist, particles, reflections, shafts, lights, rain, fireworks, style, shadow strength, hour
 static const scene_t scene_list[photo_mode_t::MAX_SCENES] =
 {
-	{ "Morning mist",    { true, true,  true,  false, false, true,  false, true,  true,  false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_NONE,      40, 7 } },
-	{ "Clear day",       { true, true,  true,  false, true,  false, true,  true,  false, false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_VIVID,     40, 11 } },
-	{ "Model landscape", { true, true,  true,  false, false, false, false, true,  false, false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_MINIATURE, 45, 14 } },
-	{ "Sunset",          { true, true,  true,  false, false, false, false, true,  true,  false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_NONE,      45, 18 } },
-	{ "Night view",      { true, true,  true,  true,  false, false, true,  true,  false, true,  visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_NONE,      40, 22 } },
-	{ "Rainy night",     { true, true,  true,  true,  false, false, false, true,  false, true,  visual_fx_t::RAIN_ALWAYS, visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_NONE,      40, 22 } },
-	{ "Fireworks",       { true, true,  true,  true,  false, false, false, true,  false, true,  visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_ALWAYS, visual_fx_t::STYLE_NONE,      40, 21 } },
-	{ "Old photograph",  { true, true,  false, false, false, false, false, false, false, false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_SEPIA,     40, 15 } }
+	{ "mist", "Morning mist",    { true, true,  true,  false, false, true,  false, true,  true,  false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_NONE,      40, 7 } },
+	{ "day", "Clear day",       { true, true,  true,  false, true,  false, true,  true,  false, false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_VIVID,     40, 11 } },
+	{ "model", "Model landscape", { true, true,  true,  false, false, false, false, true,  false, false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_MINIATURE, 45, 14 } },
+	{ "sunset", "Sunset",          { true, true,  true,  false, false, false, false, true,  true,  false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_NONE,      45, 18 } },
+	{ "night", "Night view",      { true, true,  true,  true,  false, false, true,  true,  false, true,  visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_NONE,      40, 22 } },
+	{ "rain", "Rainy night",     { true, true,  true,  true,  false, false, false, true,  false, true,  visual_fx_t::RAIN_ALWAYS, visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_NONE,      40, 22 } },
+	{ "fireworks", "Fireworks",       { true, true,  true,  true,  false, false, false, true,  false, true,  visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_ALWAYS, visual_fx_t::STYLE_NONE,      40, 21 } },
+	{ "old", "Old photograph",  { true, true,  false, false, false, false, false, false, false, false, visual_fx_t::RAIN_OFF,    visual_fx_t::FIREWORKS_OFF,    visual_fx_t::STYLE_SEPIA,     40, 15 } }
 };
 
 // what the user had before choosing the first scene
 static visual_fx_t::settings_t own_settings;
 static bool has_own_settings = false;
+
+
+bool photo_mode_t::get_scene( const char *id, visual_fx_t::settings_t &settings )
+{
+	for(  int i = 0;  i < MAX_SCENES;  i++  ) {
+		if(  strcmp( scene_list[i].id, id ) == 0  ) {
+			settings = scene_list[i].settings;
+			return true;
+		}
+	}
+	return false;
+}
 
 
 photo_mode_t::photo_mode_t() :

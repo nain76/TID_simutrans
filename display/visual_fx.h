@@ -71,6 +71,8 @@ public:
 	/// @{
 	static bool is_ui_hidden() { return ui_hidden; }
 	static void hide_ui(bool yesno);
+	/// time of the light while a film is recorded, otherwise -1; more precise than fixed_hour
+	static float film_hour;
 	static bool is_photo_requested() { return photo_requested; }
 	/// saves a picture without any windows after the next frame
 	static void request_photo();

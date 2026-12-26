@@ -10,6 +10,7 @@
 #include "gui_frame.h"
 #include "components/action_listener.h"
 #include "components/gui_button.h"
+#include "../display/visual_fx.h"
 
 
 /**
@@ -27,6 +28,9 @@ private:
 
 public:
 	photo_mode_t();
+
+	/// @returns false if there is no scene with this (English, short) name
+	static bool get_scene( const char *id, visual_fx_t::settings_t &settings );
 
 	void draw( scr_coord pos, scr_size size ) OVERRIDE;
 	bool action_triggered( gui_action_creator_t *comp, value_t v ) OVERRIDE;
