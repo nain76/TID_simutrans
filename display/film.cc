@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <algorithm>
 #include <string.h>
 #include <vector>
 
@@ -759,7 +760,7 @@ static bool read_wav( const std::string &filename, std::vector<sint16> &samples,
 			if(  bits != 16  ||  channels < 1  ||  channels > 2  ||  rate < 8000  ||  rate > 96000  ) {
 				return false;
 			}
-			const size_t end = min( data.size(), pos + 8 + size );
+			const size_t end = std::min( data.size(), pos + 8 + size );
 			for(  size_t i = pos + 8;  i + channels * 2 <= end;  i += channels * 2  ) {
 				samples.push_back( (sint16)get_le( data, i, 2 ) );
 			}
@@ -984,7 +985,7 @@ float recorder_t::speak( const std::string &text )
 		if(  film_t::write_file( text_file, text )  &&  film_t::run_helper( args, get_temp( "_log.txt" ) )
 			&&  read_wav( wav_file, samples, rate )  &&  (voice.empty()  ||  rate == voice_rate)  ) {
 			voice_rate = rate;
-			const size_t offset = max( voice.size(), (size_t)(start * rate) );
+			const size_t offset = std::max( voice.size(), (size_t)(start * rate) );
 			voice.resize( offset, 0 );
 			voice.insert( voice.end(), samples.begin(), samples.end() );
 			length = samples.size() / (float)rate;

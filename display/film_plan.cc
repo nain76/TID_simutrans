@@ -267,21 +267,23 @@ std::string film_plan_t::get_facts( karte_t *welt, const std::string &saves )
 
 // ---------------------------------------------------------------- without AI
 
-static bool contains( const std::string &text, const char *words )
+/// @returns the position of the first of the words separated by |
+static size_t find_words( const std::string &text, const char *words )
 {
-	// separated by |
 	const std::string list = words;
+	size_t first = std::string::npos;
 	for(  size_t pos = 0;  pos <= list.size();  ) {
-		size_t end = list.find( '|', pos );
-		if(  end == std::string::npos  ) {
-			end = list.size();
-		}
-		if(  text.find( list.substr( pos, end - pos ) ) != std::string::npos  ) {
-			return true;
-		}
+		const size_t end = std::min( list.find( '|', pos ), list.size() );
+		first = std::min( first, text.find( list.substr( pos, end - pos ) ) );
 		pos = end + 1;
 	}
-	return false;
+	return first;
+}
+
+
+static bool contains( const std::string &text, const char *words )
+{
+	return find_words( text, words ) != std::string::npos;
 }
 
 
@@ -342,14 +344,14 @@ class writer_t
 private:
 	const film_plan_t::request_t &request;
 	std::vector<std::string> scenes;
-	uint scene;
+	uint count; // shots, which still need a scene
 	std::vector<std::string> comments;
 
 public:
 	std::string script;
 	float seconds;
 
-	writer_t( const film_plan_t::request_t &r ) : request( r ), scene( 0 ), seconds( 0 ) {}
+	writer_t( const film_plan_t::request_t &r ) : request( r ), count( 0 ), seconds( 0 ) {}
 
 	uint get_random( uint n ) const { return n > 1 ? rand() % n : 0; }
 
@@ -363,7 +365,8 @@ public:
 		sprintf( buf, "shot seconds=%.1f at=\"", time );
 		script += buf + at + "\" " + settings;
 		if(  settings.find( "scene=" ) == std::string::npos  ) {
-			script += " scene=" + scenes[scene++ % scenes.size()];
+			script += " scene=@";
+			count++;
 		}
 		if(  seconds > 0  ) {
 			script += " fade=0.5";
@@ -374,6 +377,17 @@ public:
 		}
 		script += "\n";
 		seconds += time;
+	}
+
+	/// The scenes in their order, spread over the whole film
+	const std::string &finish()
+	{
+		size_t pos = 0;
+		for(  uint i = 0;  i < count;  i++  ) {
+			pos = script.find( " scene=@", pos ) + 7;
+			script.replace( pos, 1, scenes[count >= scenes.size() ? i * scenes.size() / count : i] );
+		}
+		return script;
 	}
 };
 
@@ -520,10 +534,22 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		{ "sunset", "夕|日没|sunset|evening" }, { "night", "夜|night" }, { "rain", "雨|rain" }, { "fireworks", "花火|祭|firework" },
 		{ "old", "昔|レトロ|セピア|懐かし|retro|sepia" }
 	};
+	// in the order of the wish
+	std::vector<std::pair<size_t, const char *> > wanted_moods;
 	for(  uint i = 0;  i < lengthof(moods);  i++  ) {
-		if(  contains( wish, moods[i].words )  ) {
-			w.add_scene( moods[i].id );
+		const size_t pos = find_words( wish, moods[i].words );
+		if(  pos != std::string::npos  ) {
+			wanted_moods.push_back( std::make_pair( pos, moods[i].id ) );
 		}
+	}
+	std::stable_sort( wanted_moods.begin(), wanted_moods.end() );
+	if(  wanted_moods.size() == 1  &&  contains( wish, "最後|ラスト|締め|finally" )  ) {
+		// only the end is told
+		w.add_scene( "day" );
+		w.add_scene( wanted_moods[0].second == std::string( "sunset" ) ? "mist" : "sunset" );
+	}
+	for(  uint i = 0;  i < wanted_moods.size();  i++  ) {
+		w.add_scene( wanted_moods[i].second );
 	}
 	if(  !w.has_scenes()  ) {
 		static const char *orders[][4] = {
@@ -600,7 +626,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	if(  kind == GROWTH  ) {
 		if(  saves.size() >= 2  &&  !growth_at.empty()  ) {
 			add_growth( w, saves, growth_at, seconds );
-			return w.script;
+			return w.finish();
 		}
 		film_t::add_note( "Not enough savegames with this name, therefore the film shows the current map." );
 		kind = MAP;
@@ -608,7 +634,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	if(  kind == JOURNEY  ) {
 		if(  traveller.is_bound()  &&  get_stops( traveller ).size() >= 2  ) {
 			add_journey( w, welt, traveller, seconds, request.narration );
-			return w.script;
+			return w.finish();
 		}
 		film_t::add_note( "No running convoy with stations, therefore the film shows the map." );
 		kind = MAP;
@@ -620,7 +646,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			add_event( w, events[i], seconds / (float)count );
 		}
 		if(  count > 0  ) {
-			return w.script;
+			return w.finish();
 		}
 		film_t::add_note( "No news with a place, therefore the film shows the map." );
 		kind = MAP;
@@ -688,7 +714,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		// nothing at all on this map
 		w.add_shot( seconds, get_tile( koord( welt->get_size().x / 2, welt->get_size().y / 2 ) ), "zoom=0.5-0.8", "" );
 	}
-	return w.script;
+	return w.finish();
 }
 
 
@@ -745,7 +771,7 @@ static std::string ask_ai( karte_t *welt, const film_plan_t::request_t &request,
 		// only the lines of the script, in case that there is more
 		std::string lines;
 		for(  size_t pos = 0;  pos < answer.size();  ) {
-			const size_t end = min( answer.find( '\n', pos ), answer.size() );
+			const size_t end = std::min( answer.find( '\n', pos ), answer.size() );
 			const std::string line = answer.substr( pos, end - pos );
 			if(  line.compare( 0, 5, "shot " ) == 0  ||  line.compare( 0, 5, "size " ) == 0  ||  line.compare( 0, 4, "fps " ) == 0  ||  line.compare( 0, 6, "voice " ) == 0  ) {
 				lines += line + "\n";
