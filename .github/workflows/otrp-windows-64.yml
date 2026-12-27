@@ -23,6 +23,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Test the film helper
+        run: ./.github/test-film-helper.ps1
+        shell: powershell
+        timeout-minutes: 3
+
       - name: CI-Build
         run: sh ./.github/build64.sh
         shell: msys2 {0}

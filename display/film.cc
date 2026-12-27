@@ -1460,7 +1460,9 @@ bool film_t::record( karte_t *welt, const std::string &text, const std::string &
 		error = "not possible in network games";
 		return false;
 	}
-	if(  !is_safe_name( out )  ) {
+	// the folder may have any name
+	const size_t slash = out.find_last_of( "/\\" );
+	if(  !is_safe_name( slash == std::string::npos ? out : out.substr( slash + 1 ) )  ) {
 		error = "this file name is not allowed";
 		return false;
 	}
