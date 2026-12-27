@@ -674,6 +674,12 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		}
 	}
 	for(  uint round = 0;  w.seconds < end - 2  &&  round < 200;  round++  ) {
+		if(  w.seconds + time >= end - 2  &&  w.seconds >= time * 3  &&  !closing_growth  &&  !towns.empty()  ) {
+			// the end is where the film started
+			const stadt_t *last = wanted_towns.empty() ? towns[0] : wanted_towns[0];
+			add_town( w, last, time, last == towns[0] );
+			break;
+		}
 		switch(  round % 4  ) {
 			case 0:
 				if(  !convois.empty()  ) {

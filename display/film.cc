@@ -680,12 +680,12 @@ static std::vector<std::string> split_caption( const std::string &text )
 		for(  uint i = 0;  i < lengthof(sentence_ends);  i++  ) {
 			split |= ends_with( part, sentence_ends[i] );
 		}
-		if(  get_text_width( part ) > 60  ) {
+		if(  get_text_width( part ) > 46  ) {
 			for(  uint i = 0;  i < lengthof(commas);  i++  ) {
 				split |= ends_with( part, commas[i] );
 			}
 		}
-		if(  split  ||  pos >= text.size()  ||  (get_text_width( part ) >= 104  &&  (len > 1  ||  text[pos - 1] == ' '))  ) {
+		if(  split  ||  pos >= text.size()  ||  (get_text_width( part ) >= 84  &&  (len > 1  ||  text[pos - 1] == ' '))  ) {
 			parts.push_back( part );
 			part.clear();
 		}
@@ -697,7 +697,7 @@ static std::vector<std::string> split_caption( const std::string &text )
 /// The program for the captions breaks lines only at blanks, i.e. not in Japanese texts
 static std::string break_lines( const std::string &text )
 {
-	const int max_width = 56;
+	const int max_width = 46;
 	std::string result, line;
 	size_t comma = 0; // end of the last comma in this line
 	for(  size_t pos = 0;  pos < text.size();  ) {
@@ -712,7 +712,7 @@ static std::string break_lines( const std::string &text )
 			comma = 0;
 		}
 		line += c;
-		if(  c == "、"  ||  c == " "  ) {
+		if(  c == "、"  ||  c == "。"  ) {
 			comma = line.size();
 		}
 		pos += len;
