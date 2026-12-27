@@ -27,6 +27,7 @@
 #include "themeselector.h"
 #include "loadfont_frame.h"
 #include "photo_mode.h"
+#include "film_frame.h"
 #include "simwin.h"
 #include "base_info.h"
 
@@ -283,7 +284,11 @@ map_settings_t::map_settings_t()
 	photo_mode.init( button_t::roundbox, "Photo mode" );
 	photo_mode.set_tooltip( "Choose a scene and take pictures without windows." );
 	photo_mode.add_listener( this );
-	add_component( &photo_mode, 2 );
+	add_component( &photo_mode );
+	film.init( button_t::roundbox, "Record a film" );
+	film.set_tooltip( "The game moves the camera itself and saves a video." );
+	film.add_listener( this );
+	add_component( &film );
 
 	buttons[ IDBTN_TIME_TINT ].init( button_t::square_state, "Time of day colors" );
 	buttons[ IDBTN_TIME_TINT ].set_tooltip( "Golden light at sunrise and sunset, blue nights." );
@@ -421,6 +426,10 @@ bool map_settings_t::action_triggered( gui_action_creator_t *comp, value_t v )
 {
 	if( &photo_mode == comp ) {
 		create_win( new photo_mode_t(), w_info, magic_photo_mode );
+		return true;
+	}
+	if( &film == comp ) {
+		create_win( new film_frame_t(), w_info, magic_film_frame );
 		return true;
 	}
 	// Brightness edit

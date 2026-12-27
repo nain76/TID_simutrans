@@ -138,6 +138,7 @@ enum magic_numbers {
 	magic_halt_edit     = magic_wayobj_edit   + 256,
 	magic_roadsign_edit = magic_halt_edit     + 256,
 	magic_photo_mode    = magic_roadsign_edit + 256,
+	magic_film_frame,
 	magic_max
 };
 

@@ -51,7 +51,7 @@ class map_settings_t : public gui_aligned_container_t, public action_listener_t
 private:
 	char time_str[8][64];
 	gui_combobox_t time_setting, rain_setting, style_setting, fireworks_setting;
-	button_t photo_mode;
+	button_t photo_mode, film;
 	uint32 seen_revision;
 public:
 	gui_numberinput_t

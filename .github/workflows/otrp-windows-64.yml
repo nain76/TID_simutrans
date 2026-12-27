@@ -50,6 +50,7 @@ jobs:
           path: |
             ./sim-WinGDI64-OTRP${{ env.SUFFIX }}.exe
             ./simutrans/text/ja.tab
+            ./simutrans/film_helper.ps1
 
   winsdl3:
     runs-on: windows-latest
@@ -92,3 +93,4 @@ jobs:
           path: |
             ./sim-WinSDL3-OTRP${{ env.SUFFIX }}.exe
             ./simutrans/text/ja.tab
+            ./simutrans/film_helper.ps1

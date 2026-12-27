@@ -22,6 +22,7 @@ class optionen_gui_t : public gui_frame_t, action_listener_t
 {
 	private:
 		button_t option_buttons[12];
+		button_t film;
 
 	public:
 		optionen_gui_t();

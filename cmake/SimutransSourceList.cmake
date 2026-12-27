@@ -83,6 +83,7 @@ target_sources(simutrans PRIVATE
 		display/simview.cc
 		display/visual_fx.cc
 		display/film.cc
+		display/film_plan.cc
 		display/viewport.cc
 		finder/placefinder.cc
 		freight_list_sorter.cc
@@ -177,6 +178,7 @@ target_sources(simutrans PRIVATE
 		gui/optionen.cc
 		gui/pakselector.cc
 		gui/pakinstaller.cc
+		gui/film_frame.cc
 		gui/photo_mode.cc
 		gui/password_frame.cc
 		gui/player_frame_t.cc
@@ -320,6 +322,7 @@ target_sources(simutrans PRIVATE
 		squirrel/squirrel/sqstate.cc
 		squirrel/squirrel/sqtable.cc
 		squirrel/squirrel/sqvm.cc
+		sys/child_process.cc
 		sys/simsys.cc
 		unicode.cc
 		utils/cbuffer_t.cc

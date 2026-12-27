@@ -8,6 +8,7 @@
 
 
 #include <string>
+#include <vector>
 
 class karte_t;
 
@@ -26,9 +27,18 @@ class karte_t;
  */
 class film_t
 {
+private:
+	static std::string notes;
+
 public:
+	static const char *const STOPPED;
+	static const char *const BACKUP_SAVE;
+
 	/// Reads the size of the film, returns false if the script is not valid
 	static bool get_size( const std::string &script, int &width, int &height, std::string &error );
+
+	/// Also tests, if everything in the script is on the map
+	static bool check( karte_t *welt, const std::string &script, std::string &error );
 
 	/**
 	 * Runs the game and records all shots.
@@ -37,6 +47,20 @@ public:
 	 * @param error set, if false is returned
 	 */
 	static bool record( karte_t *welt, const std::string &script, const std::string &out, bool preview, std::string &error );
+
+	/// Hints for the user since the last clear_notes()
+	static const std::string &get_notes() { return notes; }
+	static void add_note( const char *text );
+	static void clear_notes() { notes.clear(); }
+
+	/// Is this file in the folder for savegames, and uses it the loaded pak?
+	static bool is_own_pak( const std::string &save );
+
+	/// Runs film_helper.ps1, which asks an AI or VOICEVOX
+	static bool run_helper( const std::vector<std::string> &arguments, const std::string &log_file );
+
+	static bool read_file( const std::string &filename, std::string &text );
+	static bool write_file( const std::string &filename, const std::string &text );
 };
 
 #endif

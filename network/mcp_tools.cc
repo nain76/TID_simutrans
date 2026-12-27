@@ -34,6 +34,7 @@
 #include "../simconst.h"
 #include "../simworld.h"
 #include "../display/film.h"
+#include "../display/film_plan.h"
 #include "../boden/grund.h"
 #include "../obj/simobj.h"
 #include "../player/simplay.h"
@@ -363,10 +364,11 @@ static std::string tool_record_film(karte_t *welt, const std::string &args_json)
 	const bool preview = mcp_server_t::json_get_raw(args_json, "preview") == "true";
 	const std::string out = std::string(env_t::user_dir) + SCREENSHOT_PATH_X + name + ".mp4";
 	std::string error;
+	film_t::clear_notes();
 	if (!film_t::record(welt, script, out, preview, error)) {
 		return text_content("{\"error\":" + jstr(error) + "}");
 	}
-	return text_content("{\"result\":" + jstr(preview ? out.substr(0, out.size() - 4) + "_shot01.png, ..." : out) + "}");
+	return text_content("{\"result\":" + jstr(preview ? out.substr(0, out.size() - 4) + "_shot01.png, ..." : out) + (film_t::get_notes().empty() ? "" : ",\"notes\":" + jstr(film_t::get_notes())) + "}");
 }
 
 
@@ -424,22 +426,31 @@ static const tool_def_t TOOL_DEFS[] = {
 		 "\"additionalProperties\":false}"
 	},
 	{
+		"plan_film",
+		"Let the game write a film script from a wish in free text, e.g. as a draft to improve. Returns the script, records nothing.",
+		"{\"type\":\"object\","
+		 "\"properties\":{"
+		   "\"wish\":{\"type\":\"string\",\"description\":\"moods, names, length\"},"
+		   "\"kind\":{\"type\":\"integer\",\"description\":\"0 mixed, 1 map, 2 news, 3 growth, 4 journey\"},"
+		   "\"seconds\":{\"type\":\"integer\"},"
+		   "\"narration\":{\"type\":\"boolean\"},"
+		   "\"saves\":{\"type\":\"string\",\"description\":\"start of the names of older savegames\"}"
+		 "}}"
+	},
+	{
+		"get_film_facts",
+		"List what is interesting for a film: towns, busiest stations, most profitable convoys with their stops, news with places, "
+		"and optionally the savegames of the same map to show its growth.",
+		"{\"type\":\"object\","
+		 "\"properties\":{\"saves\":{\"type\":\"string\",\"description\":\"list savegames, whose names start with this\"}}}"
+	},
+	{
 		"record_film",
 		"Record a video of the map (mp4, needs ffmpeg) into the screenshot folder and return its path. "
 		"The game keeps running while recording; windows are hidden. The call returns when the film is complete, "
 		"which may take minutes, so use preview=true first: it only saves one png per shot (NAME_shot01.png, ...). "
-		"The script has one line per shot, e.g.:\n"
-		"size 1280x720\n"
-		"fps 30\n"
-		"shot seconds=6 at=town:largest zoom=0.5-0.8 hour=17-18.5 scene=sunset text=\"Caption\"\n"
-		"shot seconds=8 at=convoy:best zoom=1.2 scene=night fade=0.5\n"
-		"at/to: town:, station:, convoy: with a name or number, or town:largest, station:busiest, convoy:best, convoy:longest, "
-		"or tile:x,y; a convoy is followed, 'to' moves the camera from 'at' to it. zoom 0.125-4 (1 = original size; a-b changes it), "
-		"move=x,y in tiles on the screen, speed = game speed, fade = seconds, "
-		"wait = run the game unseen before the shot, either seconds or until the convoy of 'at' is near a place like tile:x,y. "
-		"scene: mist, day, model, sunset, night, rain, fireworks, old; single effects with =0 or =1: "
-		"tint shadows sparkle glow clouds mist particles reflections shafts lights rain fireworks; "
-		"style = none, vivid, film, miniature, sepia. Not available in network games.",
+		"Call get_film_facts first to see what is on the map.\n"
+		FILM_SYNTAX " Not available in network games.",
 		"{\"type\":\"object\","
 		 "\"properties\":{"
 		   "\"script\":{\"type\":\"string\",\"description\":\"the film script\"},"
@@ -519,6 +530,25 @@ std::string mcp_tools::tools_call(const std::string &name,
 		return tool_export_minimap(welt, args_json);
 	}
 
+	if (name == "plan_film") {
+		if (!welt) {
+			return text_content("world not ready");
+		}
+		film_plan_t::request_t request;
+		request.wish      = mcp_server_t::json_get_string(args_json, "wish");
+		request.kind      = clamp(atoi(mcp_server_t::json_get_raw(args_json, "kind").c_str()), 0, film_plan_t::MAX_KINDS - 1);
+		const std::string seconds = mcp_server_t::json_get_raw(args_json, "seconds");
+		request.seconds   = seconds.empty() ? 30 : clamp(atoi(seconds.c_str()), 5, 600);
+		request.narration = mcp_server_t::json_get_raw(args_json, "narration") == "true";
+		request.saves     = mcp_server_t::json_get_string(args_json, "saves");
+		request.use_ai    = false;
+		request.preview   = false;
+		request.voice     = 3;
+		return text_content(film_plan_t::make_script(welt, request));
+	}
+	if (name == "get_film_facts") {
+		return text_content(welt ? film_plan_t::get_facts(welt, mcp_server_t::json_get_string(args_json, "saves")) : "world not ready");
+	}
 	if (name == "record_film") {
 		return tool_record_film(welt, args_json);
 	}
