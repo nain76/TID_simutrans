@@ -614,7 +614,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	}
 
 	char buf[64];
-	sprintf( buf, "size 1280x720\nfps 30\nvoice %d\n", request.voice );
+	sprintf( buf, "size 1280x720\nfps 30\ncaptions %d\n", request.captions );
 	w.script = buf;
 
 	const std::string centre = wanted_towns.empty() ? "" : get_tile( wanted_towns[0]->get_pos() );
@@ -747,10 +747,7 @@ static std::string ask_ai( karte_t *welt, const film_plan_t::request_t &request,
 		+ "\n</syntax>\n\n<facts>\n" + film_plan_t::get_facts( welt, request.saves ) + "</facts>\n\n"
 		"Kind of film: " + kinds[request.kind] + "\n"
 		"Length: about " + seconds + " seconds, unless the player wants another length (at most 600)\n"
-		+ (request.narration ? "Narration: yes. Use say= in most shots, like the commentary of a friendly video creator, about seven Japanese characters per second. First line: voice " : "Narration: no, short captions with text=. First line: voice ");
-	char voice[32];
-	sprintf( voice, "%d\n", request.voice );
-	prompt += voice;
+		+ (request.narration ? "Narration: yes. Use say= in most shots, like the commentary of a friendly video creator, about seven Japanese characters per second.\n" : "Narration: no, short captions with text=.\n");
 	prompt += "Wish of the player: " + (request.wish.empty() ? "(none)" : request.wish) + "\n";
 
 	std::vector<std::string> args;
@@ -775,11 +772,11 @@ static std::string ask_ai( karte_t *welt, const film_plan_t::request_t &request,
 			break;
 		}
 		// only the lines of the script, in case that there is more
-		std::string lines;
+		std::string lines = request.captions ? "" : "captions 0\n";
 		for(  size_t pos = 0;  pos < answer.size();  ) {
 			const size_t end = std::min( answer.find( '\n', pos ), answer.size() );
 			const std::string line = answer.substr( pos, end - pos );
-			if(  line.compare( 0, 5, "shot " ) == 0  ||  line.compare( 0, 5, "size " ) == 0  ||  line.compare( 0, 4, "fps " ) == 0  ||  line.compare( 0, 6, "voice " ) == 0  ) {
+			if(  line.compare( 0, 5, "shot " ) == 0  ||  line.compare( 0, 5, "size " ) == 0  ||  line.compare( 0, 4, "fps " ) == 0  ) {
 				lines += line + "\n";
 			}
 			pos = end + 1;

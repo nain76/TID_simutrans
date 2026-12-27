@@ -26,13 +26,14 @@ class karte_t;
 	"move=x,y in tiles on the screen, speed = game speed, fade = seconds, hour = light of the day (a-b changes it). " \
 	"wait = run the game unseen before the shot, either seconds, or 'stop' until the convoy of 'at' is at a station, " \
 	"or until it is near a place like tile:x,y; only use places on its route. " \
-	"text = caption, say = narration with captions and voice (the shot gets longer if needed); use one of both. " \
-	"stops=N ends the shot after N stations, announce=1 shows the names of the stations as captions, announce=voice also speaks them. " \
+	"text = caption, say = a line of the narration, also shown as caption (the shot gets long enough to speak it); use one of both. " \
+	"stops=N ends the shot after N stations, announce=1 shows the names of the stations as captions, announce=voice makes them a part of the narration. " \
 	"load=NAME loads another savegame before the shot, which stays for the next shots. " \
 	"In text and say, {date} {year} {name} {town} {population} are replaced. " \
 	"scene: mist, day, model, sunset, night, rain, fireworks, old; single effects with =0 or =1: " \
 	"tint shadows sparkle glow clouds mist particles reflections shafts lights rain fireworks; " \
-	"style = none, vivid, film, miniature, sepia. 'voice N' in an own line is the number of the VOICEVOX speaker."
+	"style = none, vivid, film, miniature, sepia. Lines of their own: 'captions 0' keeps the captions out of the picture (they are still in a .srt file), " \
+	"'voice N' speaks the narration at once with the VOICEVOX speaker N, otherwise the player adds the voice later."
 
 
 /**
@@ -50,7 +51,7 @@ public:
 		int seconds;
 		bool narration;
 		bool use_ai;
-		int voice;
+		bool captions;      // in the picture
 		std::string saves;  // start of the names of the savegames for GROWTH
 		bool preview;
 	};

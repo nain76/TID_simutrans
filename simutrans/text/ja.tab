@@ -2397,18 +2397,16 @@ Length in seconds
 長さ（秒）
 Savegames for growth start with
 発展に使うセーブ名の先頭
-Narration
-実況をつける
-Spoken by VOICEVOX, if this program is running, otherwise only captions.
-VOICEVOXを起動しておくと読み上げます。起動していないときは字幕だけになります。
-VOICEVOX: Zundamon
-ずんだもん
-VOICEVOX: Shikoku Metan
-四国めたん
-VOICEVOX: Kasukabe Tsumugi
-春日部つむぎ
-VOICEVOX: Aoyama Ryusei
-青山龍星
+Write lines for a narration
+実況用のセリフを作る
+The shots get long enough to speak them, and the lines are also saved as text. Add the voice later.
+話す時間に合わせて場面を長くし、セリフをテキストでも保存します。声は後から付けてください。
+No captions in the picture
+字幕を映像に入れない
+The captions are only saved as .srt file, to add them in a video editor.
+字幕は .srt ファイルだけに保存します。編集ソフトで付けたいとき用です。
+The lines to speak are in the file _serifu.txt, their times in the file .srt.
+セリフは _serifu.txt、表示時刻は .srt のファイルに入っています。
 Let an AI write the script
 AI（Claude）に台本を書いてもらう
 Sends your text and the names and numbers of towns, stations, convoys and news to Claude.

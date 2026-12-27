@@ -22,9 +22,9 @@ class film_frame_t : public gui_frame_t, private action_listener_t
 {
 private:
 	gui_textinput_t wish, saves;
-	gui_combobox_t kind, speaker;
+	gui_combobox_t kind;
 	gui_numberinput_t seconds;
-	button_t narration, use_ai, preview, record;
+	button_t narration, no_captions, use_ai, preview, record;
 
 public:
 	film_frame_t();

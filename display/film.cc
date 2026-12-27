@@ -54,7 +54,8 @@ struct shot_t {
 
 struct film_script_t {
 	int width, height, fps;
-	int voice; // number of the speaker of VOICEVOX
+	int voice; // number of the speaker of VOICEVOX, -1: no voice
+	bool captions; // in the picture
 	std::vector<shot_t> shots;
 };
 
@@ -251,7 +252,8 @@ static bool parse_script( const std::string &text, film_script_t &script, std::s
 	script.width = 1280;
 	script.height = 720;
 	script.fps = 30;
-	script.voice = 3;
+	script.voice = -1;
+	script.captions = true;
 	script.shots.clear();
 
 	size_t pos = text.compare( 0, 3, "\xEF\xBB\xBF" ) == 0 ? 3 : 0;
@@ -303,6 +305,12 @@ static bool parse_script( const std::string &text, film_script_t &script, std::s
 				return parse_error( error, line, "fps must be 1 to 60" );
 			}
 			script.fps = (int)fps;
+		}
+		else if(  words[0] == "captions"  ) {
+			if(  words.size() != 2  ||  (words[1] != "0"  &&  words[1] != "1")  ) {
+				return parse_error( error, line, "captions must be 0 or 1" );
+			}
+			script.captions = words[1] == "1";
 		}
 		else if(  words[0] == "voice"  ) {
 			float voice;
@@ -926,6 +934,7 @@ private:
 	bool video_started;
 
 	std::vector<caption_t> captions;
+	std::string lines; // of the narration
 	std::vector<sint16> voice;
 	uint32 voice_rate;
 	bool voice_failed;
@@ -948,10 +957,11 @@ public:
 
 	recorder_t( karte_t *w, const film_script_t &s, const std::string &n, bool p, bool m ) :
 		welt( w ), script( s ), name( n ), preview( p ), mp4( m ), picture( (size_t)s.width * s.height * 3 ), number( 0 ),
-		video_started( false ), voice_rate( 0 ), voice_failed( p  ||  !m ), has_loaded( false ) {}
+		video_started( false ), voice_rate( 0 ), voice_failed( p  ||  !m  ||  s.voice < 0 ), has_loaded( false ) {}
 
 	bool record( std::string &error );
 	bool has_voice() const { return !voice.empty(); }
+	bool has_lines() const { return mp4  &&  !preview  &&  !lines.empty(); }
 };
 
 
@@ -969,6 +979,7 @@ void recorder_t::add_caption( float start, float end, const std::string &text )
 float recorder_t::speak( const std::string &text )
 {
 	const float start = get_time() + 0.3f;
+	lines += text + "\n";
 	float length = 0;
 	if(  !voice_failed  ) {
 		const std::string text_file = get_temp( "_say.txt" ), wav_file = get_temp( "_say.wav" );
@@ -1149,7 +1160,7 @@ bool recorder_t::finish_video( std::string &error )
 {
 	video.close_input();
 	const int code = wait_for_end( video );
-	const std::string raw = get_temp( "_raw.mp4" ), wav = get_temp( "_voice.wav" ), srt = name + ".srt";
+	const std::string raw = get_temp( "_raw.mp4" ), wav = get_temp( "_voice.wav" ), srt = name + ".srt", lines_file = name + film_t::LINES_SUFFIX;
 	bool ok = code == 0;
 	if(  ok  ) {
 		std::string text;
@@ -1166,6 +1177,12 @@ bool recorder_t::finish_video( std::string &error )
 		}
 		else {
 			ok = film_t::write_file( srt, text );
+		}
+		if(  lines.empty()  ) {
+			dr_remove( lines_file.c_str() );
+		}
+		else {
+			ok &= film_t::write_file( lines_file, lines );
 		}
 		const bool sound = has_voice();
 		if(  sound  ) {
@@ -1185,7 +1202,7 @@ bool recorder_t::finish_video( std::string &error )
 			args.push_back( "-i" );
 			args.push_back( base + "_voice.wav" );
 		}
-		if(  !text.empty()  ) {
+		if(  !text.empty()  &&  script.captions  ) {
 			std::string filter = base + ".srt";
 			replace_all( filter, ":", "\\\\:" );
 			replace_all( filter, ",", "\\\\," );
@@ -1206,6 +1223,7 @@ bool recorder_t::finish_video( std::string &error )
 		if(  !ok  ) {
 			dr_remove( (name + ".mp4").c_str() );
 			dr_remove( srt.c_str() );
+			dr_remove( lines_file.c_str() );
 		}
 	}
 	if(  !ok  ) {
@@ -1378,6 +1396,7 @@ bool recorder_t::record( std::string &error )
 			// a part of a film cannot be used
 			dr_remove( (name + ".mp4").c_str() );
 			dr_remove( (name + ".srt").c_str() );
+			dr_remove( (name + film_t::LINES_SUFFIX).c_str() );
 		}
 	}
 	return ok;
@@ -1387,6 +1406,7 @@ bool recorder_t::record( std::string &error )
 // ---------------------------------------------------------------- main
 
 const char *const film_t::STOPPED = "Recording was stopped.";
+const char *const film_t::LINES_SUFFIX = "_serifu.txt";
 const char *const film_t::BACKUP_SAVE = "_film_backup.sve";
 std::string film_t::notes;
 
@@ -1488,6 +1508,9 @@ bool film_t::record( karte_t *welt, const std::string &text, const std::string &
 	{
 		recorder_t recorder( welt, script, mp4 ? out.substr( 0, out.size() - 4 ) : out, preview, mp4 );
 		ok = recorder.record( error );
+		if(  ok  &&  recorder.has_lines()  &&  !recorder.has_voice()  ) {
+			add_note( "The lines to speak are in the file _serifu.txt, their times in the file .srt." );
+		}
 		if(  ok  &&  recorder.has_voice()  ) {
 			add_note( "Name the voice when you publish the film, e.g. \"VOICEVOX:Zundamon\"." );
 		}

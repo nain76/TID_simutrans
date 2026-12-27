@@ -32,6 +32,8 @@ private:
 
 public:
 	static const char *const STOPPED;
+	/// The narration as plain text, e.g. to add the voice later
+	static const char *const LINES_SUFFIX;
 	static const char *const BACKUP_SAVE;
 
 	/// Reads the size of the film, returns false if the script is not valid

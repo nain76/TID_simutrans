@@ -18,15 +18,10 @@
 static char wish_text[1024] = "";
 static char saves_text[128] = "";
 static sint32 film_seconds = 30;
-static int film_kind = 0, film_speaker = 0;
-static bool film_narration = false, film_use_ai = false;
+static int film_kind = 0;
+static bool film_narration = false, film_no_captions = false, film_use_ai = false;
 
 static const char *kinds[film_plan_t::MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey" };
-
-// the names of the usual voices of VOICEVOX
-static const struct { int id; const char *name; } speakers[] = {
-	{ 3, "VOICEVOX: Zundamon" }, { 2, "VOICEVOX: Shikoku Metan" }, { 8, "VOICEVOX: Kasukabe Tsumugi" }, { 13, "VOICEVOX: Aoyama Ryusei" }
-};
 
 
 film_frame_t::film_frame_t() :
@@ -55,17 +50,17 @@ film_frame_t::film_frame_t() :
 	saves.set_text( saves_text, sizeof(saves_text) );
 	add_component( &saves );
 
-	narration.init( button_t::square_state, "Narration" );
-	narration.set_tooltip( "Spoken by VOICEVOX, if this program is running, otherwise only captions." );
+	narration.init( button_t::square_state, "Write lines for a narration" );
+	narration.set_tooltip( "The shots get long enough to speak them, and the lines are also saved as text. Add the voice later." );
 	narration.pressed = film_narration;
 	narration.add_listener( this );
-	add_component( &narration );
-	for(  uint i = 0;  i < lengthof(speakers);  i++  ) {
-		speaker.new_component<gui_scrolled_list_t::const_text_scrollitem_t>( translator::translate( speakers[i].name ), SYSCOL_TEXT );
-	}
-	speaker.set_selection( film_speaker );
-	speaker.add_listener( this );
-	add_component( &speaker );
+	add_component( &narration, 2 );
+
+	no_captions.init( button_t::square_state, "No captions in the picture" );
+	no_captions.set_tooltip( "The captions are only saved as .srt file, to add them in a video editor." );
+	no_captions.pressed = film_no_captions;
+	no_captions.add_listener( this );
+	add_component( &no_captions, 2 );
 
 	use_ai.init( button_t::square_state, "Let an AI write the script" );
 	use_ai.set_tooltip( "Sends your text and the names and numbers of towns, stations, convoys and news to Claude." );
@@ -96,14 +91,14 @@ bool film_frame_t::action_triggered( gui_action_creator_t *comp, value_t v )
 	if(  comp == &kind  ) {
 		film_kind = clamp( (int)v.i, 0, film_plan_t::MAX_KINDS - 1 );
 	}
-	else if(  comp == &speaker  ) {
-		film_speaker = clamp( (int)v.i, 0, (int)lengthof(speakers) - 1 );
-	}
 	else if(  comp == &seconds  ) {
 		film_seconds = v.i;
 	}
 	else if(  comp == &narration  ) {
 		film_narration = narration.pressed = !narration.pressed;
+	}
+	else if(  comp == &no_captions  ) {
+		film_no_captions = no_captions.pressed = !no_captions.pressed;
 	}
 	else if(  comp == &use_ai  ) {
 		film_use_ai = use_ai.pressed = !use_ai.pressed;
@@ -119,7 +114,7 @@ bool film_frame_t::action_triggered( gui_action_creator_t *comp, value_t v )
 		request.seconds = seconds.get_value();
 		request.narration = film_narration;
 		request.use_ai = film_use_ai;
-		request.voice = speakers[film_speaker].id;
+		request.captions = !film_no_captions;
 		request.saves = saves_text;
 		request.preview = comp == &preview;
 		film_plan_t::set_request( request );
