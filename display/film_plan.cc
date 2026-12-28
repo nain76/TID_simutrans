@@ -830,6 +830,11 @@ void film_plan_t::set_captions_request( const std::string &film )
 bool film_plan_t::edit_captions( const std::string &film )
 {
 	std::string file = std::string( env_t::user_dir ) + SCREENSHOT_PATH_X + film + ".srt";
+	// some text editors need the mark to recognize UTF-8 (read_file() has removed it, if there was one)
+	std::string text;
+	if(  film_t::read_file( file, text )  ) {
+		film_t::write_file( file, "\xEF\xBB\xBF" + text );
+	}
 	std::vector<std::string> args;
 #ifdef _WIN32
 	std::replace( file.begin(), file.end(), '/', '\\' );
