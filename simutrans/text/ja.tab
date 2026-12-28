@@ -2401,10 +2401,26 @@ Write lines for a narration
 実況用のセリフを作る
 The shots get long enough to speak them, and the lines are also saved as text. Add the voice later.
 話す時間に合わせて場面を長くし、セリフをテキストでも保存します。声は後から付けてください。
-No captions in the picture
-字幕を映像に入れない
-The captions are only saved as .srt file, to add them in a video editor.
-字幕は .srt ファイルだけに保存します。編集ソフトで付けたいとき用です。
+Add captions to a film
+撮った動画に、後から字幕を入れる
+Change the texts in the .srt file if you want, then add the captions in the window "Record a film".
+字幕はまだ入っていません。「動画を撮る」画面で文を確かめてから、「字幕を入れる」を押してください。
+Change the captions
+字幕を直す（メモ帳）
+Opens the texts in a text editor. Change only the texts, save them, then add the captions.
+字幕の文をメモ帳で開きます。文だけを直して上書き保存してから、「字幕を入れる」を押してください。
+Makes a second film with the captions in the picture. The film without them stays.
+字幕を映像に焼き込んだ動画を別に作ります。字幕なしの動画は残ります。
+No text editor was found.
+メモ帳を開けませんでした。
+Add the captions
+字幕を入れる
+No film without captions
+（字幕なしの動画がありません）
+The captions were not added:
+字幕を入れられませんでした:
+The film with captions cannot be written, maybe it is still open in another program.
+字幕入りの動画を書き込めません。ほかのソフトで開いていないか確かめてください。
 The lines to speak are in the file _serifu.txt, their times in the file .srt.
 セリフは _serifu.txt、表示時刻は .srt のファイルに入っています。
 Let an AI write the script

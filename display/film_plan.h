@@ -8,6 +8,9 @@
 
 
 #include <string>
+#include <vector>
+
+#include "../simtypes.h"
 
 class karte_t;
 
@@ -51,7 +54,6 @@ public:
 		int seconds;
 		bool narration;
 		bool use_ai;
-		bool captions;      // in the picture
 		std::string saves;  // start of the names of the savegames for GROWTH
 		bool preview;
 	};
@@ -65,6 +67,15 @@ public:
 	/// The film is recorded by run_request() later, since recording may close all windows
 	static void set_request( const request_t &request );
 	static bool has_request();
+
+	/// Films (without folder and extension) whose captions are not in the picture yet, the newest first
+	static std::vector<std::string> get_films_without_captions();
+	/// Opens the .srt file of a film in a text editor
+	static bool edit_captions( const std::string &film );
+	/// Puts the captions into one of these films, also with run_request()
+	static void set_captions_request( const std::string &film );
+	/// Changes after each request, since there may be new films
+	static uint32 get_request_count();
 	static void run_request( karte_t *welt );
 };
 

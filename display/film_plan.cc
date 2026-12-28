@@ -26,6 +26,7 @@
 #include "../gui/messagebox.h"
 #include "../gui/simwin.h"
 #include "../player/simplay.h"
+#include "../sys/child_process.h"
 #include "../sys/simsys.h"
 #include "../utils/searchfolder.h"
 #include "../vehicle/simvehicle.h"
@@ -33,6 +34,8 @@
 
 static film_plan_t::request_t pending;
 static bool has_pending = false;
+static std::string pending_captions;
+static uint32 request_count = 0;
 
 
 // ---------------------------------------------------------------- facts
@@ -613,9 +616,8 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		}
 	}
 
-	char buf[64];
-	sprintf( buf, "size 1280x720\nfps 30\ncaptions %d\n", request.captions );
-	w.script = buf;
+	// the user adds them later, after checking the texts
+	w.script = "size 1280x720\nfps 30\ncaptions 0\n";
 
 	const std::string centre = wanted_towns.empty() ? "" : get_tile( wanted_towns[0]->get_pos() );
 	const std::vector<std::string> saves = get_saves( request.saves, max( 2, min( 30, seconds / 2 ) ) );
@@ -772,7 +774,7 @@ static std::string ask_ai( karte_t *welt, const film_plan_t::request_t &request,
 			break;
 		}
 		// only the lines of the script, in case that there is more
-		std::string lines = request.captions ? "" : "captions 0\n";
+		std::string lines = "captions 0\n";
 		for(  size_t pos = 0;  pos < answer.size();  ) {
 			const size_t end = std::min( answer.find( '\n', pos ), answer.size() );
 			const std::string line = answer.substr( pos, end - pos );
@@ -809,16 +811,87 @@ void film_plan_t::set_request( const request_t &request )
 
 bool film_plan_t::has_request()
 {
-	return has_pending;
+	return has_pending  ||  !pending_captions.empty();
+}
+
+
+uint32 film_plan_t::get_request_count()
+{
+	return request_count;
+}
+
+
+void film_plan_t::set_captions_request( const std::string &film )
+{
+	pending_captions = film;
+}
+
+
+bool film_plan_t::edit_captions( const std::string &film )
+{
+	std::string file = std::string( env_t::user_dir ) + SCREENSHOT_PATH_X + film + ".srt";
+	std::vector<std::string> args;
+#ifdef _WIN32
+	std::replace( file.begin(), file.end(), '/', '\\' );
+	args.push_back( "notepad.exe" );
+	const char *no_log = "NUL";
+#else
+	args.push_back( "xdg-open" );
+	const char *no_log = "/dev/null";
+#endif
+	args.push_back( file );
+	child_process_t editor;
+	if(  !editor.start( args, "", no_log, false )  ) {
+		return false;
+	}
+	// it stays open as long as the user wants
+	editor.detach();
+	return true;
+}
+
+
+std::vector<std::string> film_plan_t::get_films_without_captions()
+{
+	std::vector<std::string> list;
+	const std::string path = std::string( env_t::user_dir ) + SCREENSHOT_PATH_X;
+	searchfolder_t folder;
+	folder.search( path, "srt", false, false );
+	FOR( searchfolder_t, const &file, folder ) {
+		const std::string name = std::string( file ).substr( 0, strlen( file ) - 4 );
+		std::string script;
+		struct stat info;
+		if(  dr_stat( (path + name + ".mp4").c_str(), &info ) == 0  &&  film_t::read_file( path + name + ".txt", script )
+			&&  script.find( "captions 0" ) != std::string::npos  ) {
+			list.push_back( name );
+		}
+	}
+	std::sort( list.rbegin(), list.rend() );
+	return list;
 }
 
 
 void film_plan_t::run_request( karte_t *welt )
 {
+	if(  !pending_captions.empty()  ) {
+		const std::string name = std::string( env_t::user_dir ) + SCREENSHOT_PATH_X + pending_captions;
+		pending_captions.clear();
+		std::string error;
+		cbuffer_t buf;
+		if(  film_t::add_captions( name, error )  ) {
+			buf.printf( translator::translate( "The film was saved as\n%s" ), (name + film_t::CAPTIONS_SUFFIX).c_str() );
+		}
+		else {
+			buf.printf( "%s\n%s", translator::translate( "The captions were not added:" ), translator::translate( error.c_str() ) );
+		}
+		request_count++;
+		welt->reset_timer();
+		create_win( new news_img( buf ), w_info, magic_none );
+	}
 	if(  !has_pending  ) {
 		return;
 	}
 	has_pending = false;
+	request_count++;
 	const request_t request = pending;
 	film_t::clear_notes();
 
@@ -850,6 +923,9 @@ void film_plan_t::run_request( karte_t *welt )
 	cbuffer_t buf;
 	if(  ok  ) {
 		buf.printf( translator::translate( request.preview ? "Pictures of the film were saved as\n%s" : "The film was saved as\n%s" ), (name + (request.preview ? "_shot01.png ..." : ".mp4")).c_str() );
+		if(  !request.preview  ) {
+			buf.printf( "\n\n%s", translator::translate( "Change the texts in the .srt file if you want, then add the captions in the window \"Record a film\"." ) );
+		}
 	}
 	else {
 		buf.printf( "%s\n%s", translator::translate( "The film was not recorded:" ), translator::translate( error.c_str() ) );

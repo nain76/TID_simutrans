@@ -543,7 +543,6 @@ std::string mcp_tools::tools_call(const std::string &name,
 		request.saves     = mcp_server_t::json_get_string(args_json, "saves");
 		request.use_ai    = false;
 		request.preview   = false;
-		request.captions  = true;
 		return text_content(film_plan_t::make_script(welt, request));
 	}
 	if (name == "get_film_facts") {

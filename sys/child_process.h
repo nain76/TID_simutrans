@@ -51,6 +51,9 @@ public:
 	bool has_ended( int &exit_code );
 
 	void kill();
+
+	/// The program goes on, even if this object is deleted
+	void detach();
 };
 
 #endif

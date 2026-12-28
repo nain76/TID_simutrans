@@ -34,6 +34,8 @@ public:
 	static const char *const STOPPED;
 	/// The narration as plain text, e.g. to add the voice later
 	static const char *const LINES_SUFFIX;
+	/// The same film with captions in the picture
+	static const char *const CAPTIONS_SUFFIX;
 	static const char *const BACKUP_SAVE;
 
 	/// Reads the size of the film, returns false if the script is not valid
@@ -49,6 +51,9 @@ public:
 	 * @param error set, if false is returned
 	 */
 	static bool record( karte_t *welt, const std::string &script, const std::string &out, bool preview, std::string &error );
+
+	/// Makes NAME_jimaku.mp4 from NAME.mp4 and the captions in NAME.srt, which the user may have changed
+	static bool add_captions( const std::string &name, std::string &error );
 
 	/// Hints for the user since the last clear_notes()
 	static const std::string &get_notes() { return notes; }

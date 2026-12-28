@@ -151,6 +151,16 @@ void child_process_t::kill()
 	}
 }
 
+
+void child_process_t::detach()
+{
+	close_input();
+	if(  process  ) {
+		CloseHandle( process );
+		process = NULL;
+	}
+}
+
 #else
 
 #include <errno.h>
@@ -279,6 +289,13 @@ void child_process_t::kill()
 		waitpid( pid, &status, 0 );
 		pid = -1;
 	}
+}
+
+
+void child_process_t::detach()
+{
+	close_input();
+	pid = -1;
 }
 
 #endif

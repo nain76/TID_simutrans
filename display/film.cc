@@ -1156,6 +1156,67 @@ bool recorder_t::start_video( std::string &error )
 }
 
 
+/// @param base name of the film without folder
+static std::string get_caption_filter( const std::string &base )
+{
+	std::string filter = base + ".srt";
+	replace_all( filter, ":", "\\\\:" );
+	replace_all( filter, ",", "\\\\," );
+	replace_all( filter, "[", "\\\\[" );
+	replace_all( filter, "]", "\\\\]" );
+	return "subtitles=" + filter;
+}
+
+
+bool film_t::add_captions( const std::string &name, std::string &error )
+{
+	const size_t slash = name.find_last_of( "/\\" );
+	const std::string folder = slash == std::string::npos ? "" : name.substr( 0, slash + 1 );
+	const std::string base = name.substr( folder.size() );
+	const std::string log_file = name + "_log.txt";
+	const char *start[] = { "ffmpeg", "-y", "-loglevel", "error", "-i" };
+	std::vector<std::string> args( start, start + lengthof(start) );
+	args.push_back( base + ".mp4" );
+	args.push_back( "-vf" );
+	args.push_back( get_caption_filter( base ) );
+	const char *codec[] = { "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-c:a", "copy" };
+	args.insert( args.end(), codec, codec + lengthof(codec) );
+	// an older film with captions stays, until the new one is complete
+	args.push_back( base + "_new.mp4" );
+
+	bool ok = false;
+	child_process_t child;
+	if(  !child.start( args, folder, log_file, false )  ) {
+		error = "The program ffmpeg was not found.";
+	}
+	else {
+		const int code = wait_for_end( child );
+		ok = code == 0;
+		if(  code == -1  ) {
+			error = STOPPED;
+		}
+		else if(  !ok  ) {
+			std::string log;
+			read_file( log_file, log );
+			error = "ffmpeg: " + log.substr( 0, 300 );
+		}
+	}
+	const std::string new_file = name + "_new.mp4", old_file = name + CAPTIONS_SUFFIX;
+	if(  ok  ) {
+		dr_remove( old_file.c_str() );
+		ok = dr_rename( new_file.c_str(), old_file.c_str() ) == 0;
+		if(  !ok  ) {
+			error = "The film with captions cannot be written, maybe it is still open in another program.";
+		}
+	}
+	if(  !ok  ) {
+		dr_remove( new_file.c_str() );
+	}
+	dr_remove( log_file.c_str() );
+	return ok;
+}
+
+
 bool recorder_t::finish_video( std::string &error )
 {
 	video.close_input();
@@ -1203,13 +1264,8 @@ bool recorder_t::finish_video( std::string &error )
 			args.push_back( base + "_voice.wav" );
 		}
 		if(  !text.empty()  &&  script.captions  ) {
-			std::string filter = base + ".srt";
-			replace_all( filter, ":", "\\\\:" );
-			replace_all( filter, ",", "\\\\," );
-			replace_all( filter, "[", "\\\\[" );
-			replace_all( filter, "]", "\\\\]" );
 			args.push_back( "-vf" );
-			args.push_back( "subtitles=" + filter );
+			args.push_back( get_caption_filter( base ) );
 		}
 		const char *codec[] = { "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart" };
 		args.insert( args.end(), codec, codec + lengthof(codec) );
@@ -1406,6 +1462,7 @@ bool recorder_t::record( std::string &error )
 // ---------------------------------------------------------------- main
 
 const char *const film_t::STOPPED = "Recording was stopped.";
+const char *const film_t::CAPTIONS_SUFFIX = "_jimaku.mp4";
 const char *const film_t::LINES_SUFFIX = "_serifu.txt";
 const char *const film_t::BACKUP_SAVE = "_film_backup.sve";
 std::string film_t::notes;
