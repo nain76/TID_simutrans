@@ -1988,8 +1988,151 @@ struct vehicle_light_t {
 	int dx, dy;            // direction on the map
 	int front_x, front_y;  // ends of the vehicle on the screen
 	int rear_x, rear_y;
+	int image_x, image_y;  // origin of the image on the screen
 	bool head, tail, rail;
 };
+
+
+/// Lamps at one end of a vehicle
+struct lamp_places_t {
+	int count;
+	int x[2], y[2]; // in pixels of the original image
+	bool painted;   // the image has its own lamps there
+};
+
+
+/**
+ * Finds the places of the lamps on the image of a vehicle, since the bodies differ a lot in length, width and shape.
+ * @param ex,ey screen direction to this end: (+-2,1), (0,1) or (+-1,0)
+ */
+static void find_lamps(image_id image, int ex, int ey, bool tail, lamp_places_t &lamps)
+{
+	lamps.count = 0;
+	lamps.painted = false;
+	const PIXVAL *sp = display_get_base_image_data( image );
+	scr_coord_val ix, iy, iw = 0, ih = 0;
+	display_get_base_image_offset( image, &ix, &iy, &iw, &ih );
+	if(  sp == NULL  ||  iw <= 0  ||  ih <= 0  ) {
+		return;
+	}
+
+	// For each line along the vehicle: the last pixel at this end. The lines are numbered from the roof to the ground.
+	const bool upright = ex == 0;
+	const bool slanted = !upright  &&  ey != 0;
+	const int sign = ex < 0 ? -1 : 1;
+	static thread_local std::vector<sint16> ends;
+	const int line_count = slanted ? 2 * ih + iw : ih;
+	const int none = -32768;
+	ends.assign( line_count, none );
+	int first = line_count, last = -1, end = none, start = 32767;
+	struct { int count, x, y; } group_sum[2] = {};
+	static thread_local std::vector<std::pair<sint16, sint16> > lights;
+	lights.clear();
+
+	for(  int row = 0;  row < ih;  row++  ) {
+		int x = 0;
+		uint16 run = *sp++;
+		do {
+			x += run & 0x7FFF;
+			run = *sp++;
+			const int len = run & 0x7FFF;
+			if(  !(run & 0x8000)  ) {
+				for(  int i = 0;  i < len;  i++  ) {
+					const int from_end = upright ? row : sign * (x + i);
+					// slope of 1:2; mirrored for the other direction
+					const int line = slanted ? 2 * row + (sign > 0 ? iw - 1 - (x + i) : x + i) : row;
+					if(  line >= 0  &&  line < line_count  ) {
+						ends[line] = max( (int)ends[line], upright ? x + i : from_end );
+						first = min( first, line );
+						last = max( last, line );
+					}
+					end = max( end, from_end );
+					start = min( start, from_end );
+					// the special colours of simutrans, which are bright at night
+					const uint16 light = sp[i] - 0x8010;
+					if(  tail ? light == 3 : (light == 2  ||  light == 10)  ) {
+						lights.push_back( std::make_pair( (sint16)(x + i), (sint16)row ) );
+					}
+				}
+			}
+			sp += len;
+			x += len;
+		} while(  (run = *sp++) != 0  );
+	}
+	if(  last < first  ) {
+		return;
+	}
+
+	// painted lamps: up to two groups
+	const int near_end = end - max( 2, (end - start) / (upright || tail ? 3 : 7) );
+	for(  size_t i = 0;  i < lights.size();  i++  ) {
+		const int x = lights[i].first, y = lights[i].second;
+		if(  (upright ? y : sign * x) < near_end  ) {
+			continue;
+		}
+		const int group = group_sum[0].count > 0  &&  abs( x - group_sum[0].x / group_sum[0].count ) + abs( y - group_sum[0].y / group_sum[0].count ) > 2 ? 1 : 0;
+		group_sum[group].count++;
+		group_sum[group].x += x;
+		group_sum[group].y += y;
+	}
+	if(  group_sum[0].count > 0  ) {
+		lamps.painted = true;
+		for(  int i = 0;  i < 2  &&  group_sum[i].count > 0;  i++  ) {
+			lamps.x[i] = ix + group_sum[i].x / group_sum[i].count;
+			lamps.y[i] = iy + group_sum[i].y / group_sum[i].count;
+			lamps.count++;
+		}
+		return;
+	}
+
+	if(  upright  ) {
+		// width of the body; the height of its end is about the same
+		int left = 32767, right = -1;
+		const PIXVAL *p = display_get_base_image_data( image );
+		for(  int row = 0;  row < ih;  row++  ) {
+			int x = 0;
+			uint16 run = *p++;
+			do {
+				x += run & 0x7FFF;
+				run = *p++;
+				const int len = run & 0x7FFF;
+				if(  len > 0  &&  !(run & 0x8000)  &&  row > last / 2  ) {
+					left = min( left, x );
+					right = max( right, x + len - 1 );
+				}
+				p += len;
+				x += len;
+			} while(  (run = *p++) != 0  );
+		}
+		if(  right < left  ) {
+			return;
+		}
+		const int inset = (right - left) / 5;
+		lamps.count = 2;
+		lamps.x[0] = ix + left + inset;
+		lamps.x[1] = ix + right - inset;
+		lamps.y[0] = lamps.y[1] = iy + last - (right - left + 1) * 3 / 10;
+		return;
+	}
+
+	// The end of a slanted vehicle is seen from the ground at the near side to about the middle of all lines at the far side
+	static const int near_far[2] = { 25, 50 };
+	for(  int i = 0;  i < (slanted ? 2 : 1);  i++  ) {
+		int line = last - (last - first) * near_far[i] / 100;
+		while(  line > first  &&  ends[line] == none  ) {
+			line--;
+		}
+		if(  ends[line] == none  ) {
+			continue;
+		}
+		// one pixel inside of the body
+		const int x = sign * (ends[line] - (slanted ? 2 : 1));
+		const int row = slanted ? (line - (sign > 0 ? iw - 1 - x : x)) / 2 : line;
+		lamps.x[lamps.count] = ix + x;
+		lamps.y[lamps.count] = iy + row;
+		lamps.count++;
+	}
+}
 
 
 static bool get_vehicle_light(const obj_t *obj, int xpos, int ypos, vehicle_light_t &l)
@@ -2027,6 +2170,8 @@ static bool get_vehicle_light(const obj_t *obj, int xpos, int ypos, vehicle_ligh
 	}
 	int x = xpos, y = ypos;
 	obj->add_display_offset( x, y, raster );
+	l.image_x = x;
+	l.image_y = y;
 	x += raster / 2;
 	y += (raster * 3) / 4;
 	const float half = length * 0.5f / sqrtf( (float)(l.dx * l.dx + l.dy * l.dy) );
@@ -2137,7 +2282,7 @@ void visual_fx_t::display_lights(karte_t *welt, scr_coord_val lt_x, scr_coord_va
 
 
 /// bright spot with a soft halo
-static void display_lamp(int x, int y, uint32 color, int size, float strength, const clip_dimension &clip  CLIP_NUM_DEF)
+static void display_lamp(int x, int y, uint32 color, int size, float strength, const clip_dimension &clip  CLIP_NUM_DEF, bool only_halo = false)
 {
 	const int halo = size + max( 1, raster / 40 );
 	for(  int dy = -halo;  dy <= halo;  dy++  ) {
@@ -2148,7 +2293,7 @@ static void display_lamp(int x, int y, uint32 color, int size, float strength, c
 			}
 		}
 	}
-	for(  int dy = 0;  dy < size;  dy++  ) {
+	for(  int dy = 0;  dy < size  &&  !only_halo;  dy++  ) {
 		for(  int dx = 0;  dx < size;  dx++  ) {
 			blend_pixel( x + dx, y + dy, color, (int)(strength * 32.0f), clip );
 		}
@@ -2187,17 +2332,19 @@ void visual_fx_t::display_lamps(const planquadrat_t *plan, scr_coord_val xpos, s
 			const int towards = l.dx + l.dy;
 			const bool show_head = l.head  &&  towards >= 0;
 			const bool show_tail = l.tail  &&  towards <= 0;
-			const int height = (int)(raster * (l.rail ? 0.075f : 0.035f));
-			// distance of the lamps to the middle of the vehicle
-			const float side = towards == 0 ? 0.0f : (l.rail ? 0.05f : 0.035f);
-			const int sx = (int)(raster * side * (l.dx + l.dy) * 0.5f + (towards > 0 ? 0.5f : -0.5f));
-			const int sy = (int)(raster * side * (l.dy - l.dx) * 0.25f);
-			for(  int s = towards == 0 ? 1 : -1;  s <= 1;  s += 2  ) {
-				if(  show_head  ) {
-					display_lamp( l.front_x + s * sx, l.front_y - height - s * sy, white, size, lamp_level, clip  CLIP_NUM_PAR );
+			const float scale = (float)raster / get_base_tile_raster_width();
+			for(  int is_tail = 0;  is_tail < 2;  is_tail++  ) {
+				if(  !(is_tail ? show_tail : show_head)  ) {
+					continue;
 				}
-				if(  show_tail  ) {
-					display_lamp( l.rear_x + s * sx, l.rear_y - height - s * sy, spread( get_system_color( 255, 40, 25 ) ), size, lamp_level * 0.9f, clip  CLIP_NUM_PAR );
+				const int sign = is_tail ? -1 : 1;
+				lamp_places_t lamps;
+				find_lamps( gr->obj_bei( i )->get_image(), sign * (l.dx - l.dy), sign * towards, is_tail, lamps );
+				const uint32 color = is_tail ? spread( get_system_color( 255, 40, 25 ) ) : white;
+				for(  int j = 0;  j < lamps.count;  j++  ) {
+					const int x = l.image_x + (int)floorf( (lamps.x[j] + 0.5f) * scale ) - size / 2;
+					const int y = l.image_y + (int)floorf( (lamps.y[j] + 0.5f) * scale ) - size / 2;
+					display_lamp( x, y, color, size, lamp_level * (lamps.painted && is_tail ? 0.6f : is_tail ? 0.9f : 1.0f), clip  CLIP_NUM_PAR, lamps.painted );
 				}
 			}
 		}
