@@ -11,6 +11,7 @@
 #include "../simdebug.h"
 #include "../simdepot.h"
 #include "../display/simgraph.h"
+#include "../display/visual_fx.h"
 #include "../display/viewport.h"
 #include "../simhalt.h"
 #include "../display/simimg.h"
@@ -1340,6 +1341,9 @@ void grund_t::display_boden(const sint16 xpos, const sint16 ypos, const sint16 r
 			// take animation into account
 			if(  underground_mode != ugm_all  ) {
 				display_normal( ground_desc_t::sea->get_image(get_image(),wasser_t::stage), xpos, ypos, 0, true, dirty|wasser_t::change_stage CLIP_NUM_PAR );
+				if(  visual_fx_t::water_active()  ) {
+					visual_fx_t::display_water( xpos, ypos, get_pos().get_2d(), dirty|wasser_t::change_stage CLIP_NUM_PAR );
+				}
 			}
 			else {
 				display_blend( ground_desc_t::sea->get_image(get_image(),wasser_t::stage), xpos, ypos, 0, TRANSPARENT50_FLAG, true, dirty|wasser_t::change_stage CLIP_NUM_PAR );
@@ -1363,6 +1367,22 @@ void grund_t::display_boden(const sint16 xpos, const sint16 ypos, const sint16 r
 		}
 		// end of clipping
 		if(  clip  ) {
+			clear_all_poly_clip( CLIP_NUM_VAR );
+		}
+	}
+
+	// This tile was drawn after the shadows, thus they have to be added again.
+	if(  visual_fx_t::shadows_active()  &&  visible  &&  image != IMG_EMPTY  &&  get_flag(grund_t::draw_as_obj)  &&  ist_karten_boden()  ) {
+		const bool clip_shadow = (flags & has_way1)  &&  !env_t::simple_drawing;
+		if(  clip_shadow  ) {
+			ribi_t::ribi way_ribi = get_weg_nr(0)->get_ribi_unmasked();
+			if(  weg_t const* const way2 = get_weg_nr(1)  ) {
+				way_ribi |= way2->get_ribi_unmasked();
+			}
+			clip_way_background(xpos, ypos, raster_tile_width, way_ribi, get_disp_way_slope(), tile_raster_scale_y(TILE_HEIGHT_STEP, raster_tile_width) CLIP_NUM_PAR);
+		}
+		display_img_shade( image, xpos, ypos CLIP_NUM_PAR );
+		if(  clip_shadow  ) {
 			clear_all_poly_clip( CLIP_NUM_VAR );
 		}
 	}

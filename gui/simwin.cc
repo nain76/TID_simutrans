@@ -19,6 +19,7 @@
 #include "../simintr.h"
 #include "../simhalt.h"
 #include "../simworld.h"
+#include "../display/visual_fx.h"
 #include "../simdepot.h"
 
 #include "../dataobj/translator.h"
@@ -1822,6 +1823,18 @@ scr_coord_val get_main_menu_scrollbar_extra()
 
 void win_display_flush(double konto)
 {
+	if(  wl  &&  visual_fx_t::is_ui_hidden()  ) {
+		// photo mode: nothing but the map
+		remove_old_win();
+		tooltip_text = 0;
+		if(  visual_fx_t::is_photo_requested()  ) {
+			const bool ok = display_snapshot( scr_rect( 0, 0, display_get_width(), display_get_height() ) );
+			visual_fx_t::hide_ui( false );
+			create_win( new news_img( ok ? "Screenshot\ngespeichert.\n" : "Could not\ncreate screenshot!\n" ), w_time_delete, magic_none );
+		}
+		return;
+	}
+
 	const sint16 disp_width = display_get_width();
 	const sint16 disp_height = display_get_height();
 

@@ -10,6 +10,7 @@
 #include "simview.h"
 #include "simgraph.h"
 #include "viewport.h"
+#include "visual_fx.h"
 
 #include "../simticker.h"
 #include "../simdebug.h"
@@ -136,6 +137,9 @@ void main_view_t::display(bool force_dirty)
 		clip_rr = scr_rect(0, 0, disp_width - env_t::iconsize.w - menu_extra, disp_height);
 		break;
 	}
+	if(  visual_fx_t::is_ui_hidden()  ) {
+		clip_rr = scr_rect( 0, 0, disp_width, disp_real_height );
+	}
 	display_set_clip_wh(clip_rr.x, clip_rr.y, clip_rr.w, clip_rr.h);
 
 	// redraw everything?
@@ -157,7 +161,10 @@ void main_view_t::display(bool force_dirty)
 
 	// change to night mode?
 	// images will be recalculated only, when there has been a change, so we set always
-	if(grund_t::underground_mode == grund_t::ugm_all) {
+	if(  visual_fx_t::begin_frame(welt)  ) {
+		// light was already set
+	}
+	else if(grund_t::underground_mode == grund_t::ugm_all) {
 		display_day_night_shift(0);
 	}
 	else if(!env_t::night_shift) {
@@ -184,7 +191,7 @@ void main_view_t::display(bool force_dirty)
 	if( grund_t::underground_mode ) {
 		display_fillbox_wh_rgb(clip_rr.x, clip_rr.y, clip_rr.w, clip_rr.h, color_idx_to_rgb(COL_BLACK), force_dirty);
 	}
-	else if( welt->is_background_dirty()  &&  outside_visible  ) {
+	else if( (welt->is_background_dirty()  &&  outside_visible)  ||  visual_fx_t::needs_background()  ) {
 		// we check if background will be visible, no need to clear screen if it's not.
 		display_background(clip_rr.x, clip_rr.y, clip_rr.w, clip_rr.h, force_dirty);
 		welt->unset_background_dirty();
@@ -282,6 +289,14 @@ void main_view_t::display(bool force_dirty)
 	clear_all_poly_clip();
 	display_region(koord(clip_rr.x, clip_rr.y), koord(clip_rr.w, clip_rr.h), y_min, dpy_height + 4 * 4, false );
 #endif
+
+	visual_fx_t::end_frame();
+
+	if(  visual_fx_t::is_ui_hidden()  ) {
+		// no names, cursors and messages in photo mode
+		assert( rs == get_random_seed() ); (void)rs;
+		return;
+	}
 
 	// and finally overlays (station coverage and signs)
 	bool plotted = false; // display overlays even on very large mountains
@@ -481,6 +496,21 @@ void main_view_t::display_region( koord lt, koord wh, sint16 y_min, sint16 y_max
 		}
 	}
 
+	// everything mirrored in water is part of the ground, too
+	if(  visual_fx_t::reflections_active()  ) {
+		visual_fx_t::display_reflections( welt, lt.x, wh.x, y_min, y_max  CLIP_NUM_PAR );
+	}
+
+	// shadows fall on the ground, but are covered by everything standing on it
+	if(  visual_fx_t::shadows_active()  ) {
+		visual_fx_t::display_shadows( welt, lt.x, wh.x, y_min, y_max  CLIP_NUM_PAR );
+	}
+
+	// head lights and street lamps shine on the ground
+	if(  visual_fx_t::lights_active()  ) {
+		visual_fx_t::display_lights( welt, lt.x, wh.x, y_min, y_max  CLIP_NUM_PAR );
+	}
+
 	// and then things (and other ground)
 	// especially necessary for vehicles
 	for(  int y = y_min;  y < y_max;  y++  ) {
@@ -592,11 +622,18 @@ void main_view_t::display_region( koord lt, koord wh, sint16 y_min, sint16 y_max
 							// hiding turned off, draw multithreaded
 							plan->display_obj( xpos, yypos, IMG_SIZE, true, hmin, hmax  CLIP_NUM_PAR);
 						}
+						if(  visual_fx_t::lights_active()  ) {
+							visual_fx_t::display_lamps( plan, xpos, yypos  CLIP_NUM_PAR );
+						}
 					}
 				}
 			}
 		}
 	}
+	if(  visual_fx_t::overlay_active()  ) {
+		visual_fx_t::display_overlay( welt, lt.x, wh.x, y_min, y_max  CLIP_NUM_PAR );
+	}
+
 #ifdef MULTI_THREAD
 	// show thread as paused when finished
 	if(  threaded  ) {

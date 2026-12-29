@@ -74,6 +74,7 @@
 #include "network/network_socket_list.h"
 #include "network/network_cmd_ingame.h"
 #include "network/mcp_server.h"
+#include "display/film_plan.h"
 
 #include "dataobj/height_map_loader.h"
 #include "dataobj/ribi.h"
@@ -7897,6 +7898,9 @@ bool karte_t::interactive(uint32 quit_month)
 
 		// poll MCP server (accept connections, read/dispatch/write) – main thread, no locks needed
 		mcp_server_t::step(this);
+
+		// recording a film may load other games, thus no window may be active here
+		film_plan_t::run_request(this);
 
 		if(  env_t::networkmode  ) {
 			process_network_commands(&ms_difference);

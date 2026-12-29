@@ -13,6 +13,7 @@
 #include "simwin.h"
 #include "optionen.h"
 #include "display_settings.h"
+#include "film_frame.h"
 #include "sprachen.h"
 #include "player_frame_t.h"
 #include "kennfarbe.h"
@@ -71,6 +72,10 @@ optionen_gui_t::optionen_gui_t() :
 			if(  !welt->get_scenario()->active()  ) {
 				option_buttons[BUTTON_SCENARIO_INFO].disable();
 			}
+			film.init( button_t::roundbox | button_t::flexible, "Record a film" );
+			film.set_tooltip( "The game moves the camera itself and saves a video." );
+			film.add_listener( this );
+			add_component( &film, 2 );
 			// Squeeze in divider
 			new_component_span<gui_divider_t>(2);
 		}
@@ -99,6 +104,9 @@ bool optionen_gui_t::action_triggered( gui_action_creator_t *comp,value_t /* */)
 	}
 	else if(  comp == option_buttons + BUTTON_DISPLAY  ) {
 		create_win(new color_gui_t(), w_info, magic_color_gui_t);
+	}
+	else if(  comp == &film  ) {
+		create_win(new film_frame_t(), w_info, magic_film_frame);
 	}
 	else if(  comp == option_buttons + BUTTON_SOUND  ) {
 		create_win(new sound_frame_t(), w_info, magic_sound_kontroll_t);

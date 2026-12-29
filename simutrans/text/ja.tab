@@ -483,6 +483,94 @@ vh_title
 1台/両が留置されています。
 100 km/h = %i tiles/month
 100 km/h = %i タイル/月
+Time of day colors
+時間帯で光の色を変える
+Golden light at sunrise and sunset, blue nights.
+朝夕は金色の光、夜は青い光になります。
+Sparkling water
+水面のきらめき
+Glowing lights at night
+夜の光のにじみ
+Shadows of clouds
+流れる雲の影
+Reflections on water
+水面への映り込み
+Light shafts
+朝夕の光の筋
+Beams of light in the morning and evening.
+朝と夕方に、斜めの光の筋が差します。
+Lights of vehicles and streets
+乗り物のライトと街灯
+At night vehicles and street lamps light up the ground.
+夜、乗り物のライトと街灯が地面を照らします。
+Fireworks
+花火
+No fireworks
+上げない
+In summer nights
+夏の夜
+Every night
+毎晩
+Photo mode
+撮影モード
+Choose a scene and take pictures without windows.
+場面を選んで、ウィンドウのない写真を撮れます。
+Clear day
+晴れた昼
+Model landscape
+ジオラマ
+Sunset
+夕暮れ
+Night view
+夜景
+Rainy night
+雨の夜
+Old photograph
+古い写真
+Back to own settings
+元の設定に戻す
+Hide all windows
+画面表示を隠す
+Take a picture
+写真を撮る
+Click or press ESC to return, space takes a picture.
+クリックかEscで戻る、スペースで撮影
+Saves only the map without windows and toolbars.
+ウィンドウやメニューを除いて、地図だけを保存します。
+Rain
+雨
+No rain
+降らない
+Rain from time to time
+ときどき降る
+Endless rain
+ずっと降る
+Picture style
+画面フィルター
+Normal picture
+なし
+Vivid
+鮮やか
+Film
+フィルム風
+Miniature
+ミニチュア風
+Sepia
+セピア
+Morning mist
+朝もや
+Seasonal particles
+季節の粒子
+Petals in spring, fireflies in summer, leaves in autumn and snow in winter.
+春は花びら、夏の夜はホタル、秋は落ち葉、冬は雪が舞います。
+Drop shadows
+影を落とす
+Buildings, trees and vehicles cast shadows on the ground.
+建物・木・車両の影が地面に落ちます。
+Shadow strength (%)
+影の濃さ (%)
+Fixed hour of the light (-1: off)
+光の時刻を固定 (-1: しない)
 1LIGHT_CHOOSE
 明るさ:
 1WORLD_CHOOSE
@@ -2287,3 +2375,113 @@ The binding was not changed. Choose another key, or clear the existing binding f
 キー設定は変更されていません。別のキーを指定するか、割り当て済みの操作のキーを解除してから設定してください。
 Could not read keybindings or prepare their backup.
 キー設定の読み込み、またはバックアップの準備に失敗しました。
+Record a film
+動画を撮る
+The game moves the camera itself and saves a video.
+ゲームが自動でカメラを動かして動画を保存します。
+What should the film show? (may be empty)
+どんな動画にしますか？（空欄でもOK）
+Kind of film
+動画の種類
+film_kind_mixed
+おまかせ
+film_kind_map
+マップ紹介
+film_kind_events
+できごとハイライト
+film_kind_growth
+発展タイムラプス
+film_kind_journey
+始発から終点まで
+Length in seconds
+長さ（秒）
+Savegames for growth start with
+発展に使うセーブ名の先頭
+Write lines for a narration
+実況用のセリフを作る
+The shots get long enough to speak them, and the lines are also saved as text. Add the voice later.
+話す時間に合わせて場面を長くし、セリフをテキストでも保存します。声は後から付けてください。
+Add captions to a film
+撮った動画に、後から字幕を入れる
+Change the texts in the .srt file if you want, then add the captions in the window "Record a film".
+字幕はまだ入っていません。「動画を撮る」画面で文を確かめてから、「字幕を入れる」を押してください。
+Change the captions
+字幕を直す（メモ帳）
+Opens the texts in a text editor. Change only the texts, save them, then add the captions.
+字幕の文をメモ帳で開きます。文だけを直して上書き保存してから、「字幕を入れる」を押してください。
+Makes a second film with the captions in the picture. The film without them stays.
+字幕を映像に焼き込んだ動画を別に作ります。字幕なしの動画は残ります。
+No text editor was found.
+メモ帳を開けませんでした。
+Add the captions
+字幕を入れる
+No film without captions
+（字幕なしの動画がありません）
+The captions were not added:
+字幕を入れられませんでした:
+The film with captions cannot be written, maybe it is still open in another program.
+字幕入りの動画を書き込めません。ほかのソフトで開いていないか確かめてください。
+The lines to speak are in the file _serifu.txt, their times in the file .srt.
+セリフは _serifu.txt、表示時刻は .srt のファイルに入っています。
+Let an AI write the script
+AI（Claude）に台本を書いてもらう
+Sends your text and the names and numbers of towns, stations, convoys and news to Claude.
+入力した文と、街・駅・列車・できごとの名前や数字をClaudeに送ります。
+Only pictures
+試し撮り（静止画）
+Saves one picture of each shot to test the film.
+各場面の静止画を1枚ずつ保存します。
+Record
+撮影する
+ESC stops the recording.
+Escキーで撮影を中止できます。
+film_largest_town %s %s
+一番大きな街、%s。人口は%s人です。
+film_town %s %s
+こちらは%s。人口%s人の街です。
+film_busiest_station %s
+一番にぎわっている駅、%s。
+film_station %s
+%sの様子です。
+film_best_convoy %s %s
+今年の稼ぎ頭、%s。%sを走っています。
+film_convoy %s %s
+%s。%sを結んでいます。
+film_from_to %s %s
+%sから%s
+film_journey %s
+%sで、始発から終点まで旅してみましょう。
+film_arrival %s
+%sに到着です。
+film_departure %s
+次は、%sに止まります。
+film_growth
+{date}　{town}の人口{population}人
+No voice, only captions: VOICEVOX does not run.
+VOICEVOXが起動していないので、音声なしの字幕だけにしました。
+Name the voice when you publish the film, e.g. "VOICEVOX:Zundamon".
+公開するときは「VOICEVOX:ずんだもん」のように、声のクレジットを書いてください。
+Not enough savegames with this name, therefore the film shows the current map.
+その名前で始まるセーブデータが2つ以上見つからないので、今のマップを撮りました。
+No running convoy with stations, therefore the film shows the map.
+駅を結んで走っている列車がないので、マップを撮りました。
+No news with a place, therefore the film shows the map.
+場所の分かるできごとがないので、マップを撮りました。
+No AI was found, therefore the game wrote the script itself.
+AIの設定が見つからないので、ゲームが台本を作りました。
+The AI did not answer, therefore the game wrote the script itself.
+AIから返事がなかったので、ゲームが台本を作りました。
+The script of the AI had errors, therefore the game wrote the script itself.
+AIの台本に間違いがあったので、ゲームが台本を作りました。
+Recording was stopped.
+撮影を中止しました。
+The program ffmpeg was not found.
+ffmpegが見つかりません。ffmpeg.exeをsimutransのexeと同じフォルダに置いてください。
+not possible in network games
+ネットワーク対戦中は撮影できません。
+Pictures of the film were saved as\n%s
+静止画を保存しました\n%s
+The film was saved as\n%s
+動画を保存しました\n%s
+The film was not recorded:
+撮影できませんでした:

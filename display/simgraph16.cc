@@ -29,6 +29,7 @@
 #include "../dataobj/environment.h"
 
 #include "simgraph.h"
+#include "visual_fx.h"
 
 #include "../obj/roadsign.h" // for signal status indicator
 
@@ -1003,7 +1004,12 @@ static inline void mark_tile_dirty(const int x, const int y)
 #if 0
 	assert(bit / 8 < tile_buffer_length);
 #endif
+#if defined(MULTI_THREAD)  &&  defined(__GNUC__)
+	// 32 tiles share one word, i.e. several threads may change it at the same time
+	__atomic_fetch_or( &tile_dirty[bit >> 5], 1u << (bit & 31), __ATOMIC_RELAXED );
+#else
 	tile_dirty[bit >> 5] |= 1 << (bit & 31);
+#endif
 }
 
 
@@ -1033,7 +1039,12 @@ static void mark_rect_dirty_nc(scr_coord_val x1, scr_coord_val y1, scr_coord_val
 		int bit = y1 * tile_buffer_per_line + x1;
 		const int end = bit + x2 - x1;
 		do {
+#if defined(MULTI_THREAD)  &&  defined(__GNUC__)
+			// 32 tiles share one word, i.e. several threads may change it at the same time
+			__atomic_fetch_or( &tile_dirty[bit >> 5], 1u << (bit & 31), __ATOMIC_RELAXED );
+#else
 			tile_dirty[bit >> 5] |= 1 << (bit & 31);
+#endif
 		} while(  ++bit <= end  );
 	}
 }
@@ -1939,20 +1950,13 @@ void display_fit_img_to_width( const image_id n, sint16 new_w )
 }
 
 
-static void calc_base_pal_from_night_shift(const int night)
+/**
+ * Recalculates all colors, which depend on the light
+ * @param lamps 0: lights show their day colors .. 256: lights show their night colors
+ */
+static void calc_base_pal(const double R_night_multiplier, const double G_night_multiplier, const double B_night_multiplier, const int lamps)
 {
-	const int night2 = min(night, 4);
-	const int day = 4 - night2;
 	unsigned int i;
-
-	// constant multiplier 0,66 - dark night  255 will drop to 49, 55 to 10
-	//                     0,7  - dark, but all is visible     61        13
-	//                     0,73                                72        15
-	//                     0,75 - quite bright                 80        17
-	//                     0,8    bright                      104        22
-
-	const double RG_night_multiplier = pow(0.75, night) * ((light_level + 8.0) / 8.0);
-	const double B_night_multiplier  = pow(0.83, night) * ((light_level + 8.0) / 8.0);
 
 	for (i = 0; i < 0x8000; i++) {
 		// (1<<15) this is total no of all possible colors in RGB555)
@@ -1963,9 +1967,9 @@ static void calc_base_pal_from_night_shift(const int night)
 		// lines generate all possible colors in 555RGB code - input
 		// however the result is in 888RGB - 8bit per channel
 
-		R = (int)(R * RG_night_multiplier);
-		G = (int)(G * RG_night_multiplier);
-		B = (int)(B * B_night_multiplier);
+		R = min(255, (int)(R * R_night_multiplier));
+		G = min(255, (int)(G * G_night_multiplier));
+		B = min(255, (int)(B * B_night_multiplier));
 
 		rgbmap_day_night[i] = get_system_color(R, G, B);
 	}
@@ -1979,9 +1983,9 @@ static void calc_base_pal_from_night_shift(const int night)
 
 		// lines generate all possible colors in 343RGB code - input
 		// however the result is in 888RGB - 8bit per channel
-		R = (int)(R * RG_night_multiplier);
-		G = (int)(G * RG_night_multiplier);
-		B = (int)(B * B_night_multiplier);
+		R = min(255, (int)(R * R_night_multiplier));
+		G = min(255, (int)(G * G_night_multiplier));
+		B = min(255, (int)(B * B_night_multiplier));
 
 #ifdef RGB555
 		// 15 bit colors form here!
@@ -2002,9 +2006,9 @@ static void calc_base_pal_from_night_shift(const int night)
 
 	// player color map (and used for map display etc.)
 	for (i = 0; i < SPECIAL_COLOR_COUNT; i++) {
-		const int R = (int)(special_pal[i*3 + 0] * RG_night_multiplier);
-		const int G = (int)(special_pal[i*3 + 1] * RG_night_multiplier);
-		const int B = (int)(special_pal[i*3 + 2] * B_night_multiplier);
+		const int R = min(255, (int)(special_pal[i*3 + 0] * R_night_multiplier));
+		const int G = min(255, (int)(special_pal[i*3 + 1] * G_night_multiplier));
+		const int B = min(255, (int)(special_pal[i*3 + 2] * B_night_multiplier));
 
 		specialcolormap_day_night[i] = get_system_color(R, G, B);
 		// darker variant used for line colors based on player color families
@@ -2062,9 +2066,9 @@ static void calc_base_pal_from_night_shift(const int night)
 		const int night_G = display_night_lights[i*3+1];
 		const int night_B = display_night_lights[i*3+2];
 
-		const int R = (day_R * day + night_R * night2) >> 2;
-		const int G = (day_G * day + night_G * night2) >> 2;
-		const int B = (day_B * day + night_B * night2) >> 2;
+		const int R = (day_R * (256 - lamps) + night_R * lamps) >> 8;
+		const int G = (day_G * (256 - lamps) + night_G * lamps) >> 8;
+		const int B = (day_B * (256 - lamps) + night_B * lamps) >> 8;
 
 		PIXVAL color = get_system_color(R > 0 ? R : 0, G > 0 ? G : 0, B > 0 ? B : 0);
 		rgbmap_day_night[0x8000 + PLAYER_COLOR_RAMP_SIZE + i] = color;
@@ -2085,6 +2089,54 @@ static void calc_base_pal_from_night_shift(const int night)
 
 	// convert to RGB xxx
 	recode();
+}
+
+
+static void calc_base_pal_from_night_shift(const int night)
+{
+	// constant multiplier 0,66 - dark night  255 will drop to 49, 55 to 10
+	//                     0,7  - dark, but all is visible     61        13
+	//                     0,73                                72        15
+	//                     0,75 - quite bright                 80        17
+	//                     0,8    bright                      104        22
+
+	const double RG_night_multiplier = pow(0.75, night) * ((light_level + 8.0) / 8.0);
+	const double B_night_multiplier  = pow(0.83, night) * ((light_level + 8.0) / 8.0);
+	calc_base_pal( RG_night_multiplier, RG_night_multiplier, B_night_multiplier, min(night, 4) * 64 );
+}
+
+
+// Colors set by display_set_light(). Only valid if night_shift==NIGHT_SHIFT_LIGHT
+#define NIGHT_SHIFT_LIGHT (-2)
+static int light_r = 256;
+static int light_g = 256;
+static int light_b = 256;
+static int light_lamps = 0;
+
+
+// recalculate the colors for the current time of the day
+static void calc_current_base_pal()
+{
+	if(  night_shift == NIGHT_SHIFT_LIGHT  ) {
+		calc_base_pal( light_r / 256.0, light_g / 256.0, light_b / 256.0, light_lamps );
+	}
+	else {
+		calc_base_pal_from_night_shift( night_shift );
+	}
+}
+
+
+void display_set_light(int r, int g, int b, int lamps)
+{
+	if(  night_shift != NIGHT_SHIFT_LIGHT  ||  r != light_r  ||  g != light_g  ||  b != light_b  ||  lamps != light_lamps  ) {
+		night_shift = NIGHT_SHIFT_LIGHT;
+		light_r = r;
+		light_g = g;
+		light_b = b;
+		light_lamps = lamps;
+		calc_current_base_pal();
+		mark_screen_dirty();
+	}
 }
 
 
@@ -2112,7 +2164,7 @@ void display_set_player_color_scheme(const int player, const uint8 col1, const u
 			memcpy(transparent_map_all_day, transparent_map_day_night, lengthof(transparent_map_day_night) * sizeof(PIXVAL));
 			memcpy(transparent_map_all_day_rgb, transparent_map_day_night_rgb, lengthof(transparent_map_day_night_rgb) * sizeof(uint8));
 			if(night_shift!=0) {
-				calc_base_pal_from_night_shift(night_shift);
+				calc_current_base_pal();
 			}
 			// calc_base_pal_from_night_shift resets player_night to 0
 			player_day = player_night;
@@ -2250,6 +2302,30 @@ void display_get_base_image_offset(image_id image, scr_coord_val *xoff, scr_coor
 		*xw   = images[image].base_w;
 		*yw   = images[image].base_h;
 	}
+}
+
+
+const PIXVAL *display_get_base_image_data(image_id image)
+{
+	return image < anz_images ? images[image].base_data : NULL;
+}
+
+
+PIXVAL *display_get_framebuffer()
+{
+	return textur;
+}
+
+
+scr_coord_val display_get_framebuffer_pitch()
+{
+	return disp_width;
+}
+
+
+uint8 display_get_green_bits()
+{
+	return bitdepth == 16 ? 6 : 5;
 }
 
 // ------------------ display all kind of images from here on ------------------------------
@@ -2546,7 +2622,8 @@ static inline void colorpixcopy_line(PIXVAL* dest, const PIXVAL* src, const PIXV
 enum pixcopy_routines {
 	plain = 0,    /// simply copies the pixels
 	colored = 1,  /// replaces player colors
-	daytime = 2   /// use daytime color lookup for transparent pixels
+	daytime = 2,  /// use daytime color lookup for transparent pixels
+	shaded = 3    /// does not copy, but darkens pixels in a shadow
 };
 
 
@@ -2568,6 +2645,13 @@ template<> void templated_pixcopy<colored>(PIXVAL* dest, const PIXVAL* src, cons
 template<> void templated_pixcopy<daytime>(PIXVAL* dest, const PIXVAL* src, const PIXVAL* const end)
 {
 	colorpixcopydaytime(dest, src, end);
+}
+
+
+/// ignores the image, but darkens the pixels already on the screen, which are in a shadow
+template<> void templated_pixcopy<shaded>(PIXVAL* dest, const PIXVAL* src, const PIXVAL* const end)
+{
+	visual_fx_t::shade_pixels( dest, dest - textur, (int)(end - src) );
 }
 
 
@@ -2620,6 +2704,30 @@ static void display_img_pc(scr_coord_val h, const scr_coord_val xp, const scr_co
 			tp += disp_width;
 		} while (--h);
 	}
+}
+
+
+void display_img_shade(const image_id n, scr_coord_val xp, scr_coord_val yp  CLIP_NUM_DEF)
+{
+	if(  n >= anz_images  ||  images[n].data == NULL  ||  images[n].data[0] == NULL  ||  images[n].h <= 0  ) {
+		return;
+	}
+	const PIXVAL *sp = images[n].data[0];
+	xp += images[n].x;
+	yp += images[n].y;
+	scr_coord_val h = min( images[n].h, CR.clip_rect.yy - yp );
+	while(  yp < CR.clip_rect.y  &&  h > 0  ) {
+		do {
+			// clear run + colored run + next clear run
+			sp++;
+			sp += (*sp) & (~TRANSPARENT_RUN);
+			sp++;
+		} while(  *sp  );
+		sp++;
+		yp++;
+		h--;
+	}
+	display_img_pc<shaded>( h, xp, yp, sp  CLIP_NUM_PAR );
 }
 
 
@@ -3166,6 +3274,29 @@ static void display_img_pc_line(scr_coord_val h, const scr_coord_val xp, const s
 /**
  * Draw Image, replaced player color
  */
+const PIXVAL *display_get_current_image_data(image_id n, sint8 player_nr_raw, scr_coord_val *x, scr_coord_val *y, scr_coord_val *w, scr_coord_val *h)
+{
+	if(  n >= anz_images  ) {
+		return NULL;
+	}
+	const sint8 player_nr = max( 0, (images[n].recode_flags & FLAG_HAS_PLAYER_COLOR) * player_nr_raw );
+	if(  images[n].recode_flags & FLAG_REZOOM  ) {
+		rezoom_img( n );
+	}
+	if(  images[n].player_flags & ((uint64)1<<player_nr)  ) {
+		recode_img( n, player_nr );
+	}
+	if(  images[n].data == NULL  ||  images[n].h <= 0  ||  images[n].w <= 0  ) {
+		return NULL;
+	}
+	*x = images[n].x;
+	*y = images[n].y;
+	*w = images[n].w;
+	*h = images[n].h;
+	return images[n].data[player_nr];
+}
+
+
 void display_color_img(const image_id n, scr_coord_val xp, scr_coord_val yp, sint8 player_nr_raw, const bool daynight, const bool dirty  CLIP_NUM_DEF)
 {
 	if(  n < anz_images  ) {

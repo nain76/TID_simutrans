@@ -234,6 +234,12 @@ public:
 	virtual image_id get_image() const = 0;
 
 	/**
+	 * Adds the distance between the position of the tile and the position of this
+	 * object to the given screen coordinates.
+	 */
+	void add_display_offset(int &xpos, int &ypos, const sint16 raster_width) const;
+
+	/**
 	 * give image for height > 0 (max. height currently 3)
 	 * IMG_EMPTY is no images
 	 */

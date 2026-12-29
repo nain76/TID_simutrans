@@ -16,6 +16,7 @@
 #include "../obj/baum.h"
 #include "../obj/zeiger.h"
 #include "../display/simgraph.h"
+#include "../display/visual_fx.h"
 #include "../simmenu.h"
 #include "../simtool.h"
 #include "../player/simplay.h"
@@ -25,6 +26,8 @@
 #include "gui_theme.h"
 #include "themeselector.h"
 #include "loadfont_frame.h"
+#include "photo_mode.h"
+#include "film_frame.h"
 #include "simwin.h"
 #include "base_info.h"
 
@@ -61,6 +64,16 @@ enum {
 	IDBTN_SHOW_ONLY_OWN_VEHICLE_STATES,
 	IDBTN_PROHIBIT_ONE_TILE_WAY,
 	IDBTN_ALWAYS_ALLOW_CLOSED_DIAGONAL,
+	IDBTN_TIME_TINT,
+	IDBTN_SHADOWS,
+	IDBTN_WATER_SPARKLE,
+	IDBTN_NIGHT_GLOW,
+	IDBTN_CLOUD_SHADOWS,
+	IDBTN_MORNING_MIST,
+	IDBTN_PARTICLES,
+	IDBTN_REFLECTIONS,
+	IDBTN_LIGHT_SHAFTS,
+	IDBTN_LIGHTS,
 	COLORS_MAX_BUTTONS, 
 };
 
@@ -266,6 +279,92 @@ map_settings_t::map_settings_t()
 	brightness.add_listener( this );
 	add_component( &brightness );
 
+	// Visual effects
+	seen_revision = visual_fx_t::get_settings_revision();
+	photo_mode.init( button_t::roundbox, "Photo mode" );
+	photo_mode.set_tooltip( "Choose a scene and take pictures without windows." );
+	photo_mode.add_listener( this );
+	add_component( &photo_mode );
+	film.init( button_t::roundbox, "Record a film" );
+	film.set_tooltip( "The game moves the camera itself and saves a video." );
+	film.add_listener( this );
+	add_component( &film );
+
+	buttons[ IDBTN_TIME_TINT ].init( button_t::square_state, "Time of day colors" );
+	buttons[ IDBTN_TIME_TINT ].set_tooltip( "Golden light at sunrise and sunset, blue nights." );
+	add_component( buttons + IDBTN_TIME_TINT, 2 );
+
+	buttons[ IDBTN_WATER_SPARKLE ].init( button_t::square_state, "Sparkling water" );
+	add_component( buttons + IDBTN_WATER_SPARKLE, 2 );
+
+	buttons[ IDBTN_NIGHT_GLOW ].init( button_t::square_state, "Glowing lights at night" );
+	add_component( buttons + IDBTN_NIGHT_GLOW, 2 );
+
+	buttons[ IDBTN_CLOUD_SHADOWS ].init( button_t::square_state, "Shadows of clouds" );
+	add_component( buttons + IDBTN_CLOUD_SHADOWS, 2 );
+
+	buttons[ IDBTN_MORNING_MIST ].init( button_t::square_state, "Morning mist" );
+	add_component( buttons + IDBTN_MORNING_MIST, 2 );
+
+	buttons[ IDBTN_PARTICLES ].init( button_t::square_state, "Seasonal particles" );
+	buttons[ IDBTN_PARTICLES ].set_tooltip( "Petals in spring, fireflies in summer, leaves in autumn and snow in winter." );
+	add_component( buttons + IDBTN_PARTICLES, 2 );
+
+	buttons[ IDBTN_REFLECTIONS ].init( button_t::square_state, "Reflections on water" );
+	add_component( buttons + IDBTN_REFLECTIONS, 2 );
+
+	buttons[ IDBTN_LIGHT_SHAFTS ].init( button_t::square_state, "Light shafts" );
+	buttons[ IDBTN_LIGHT_SHAFTS ].set_tooltip( "Beams of light in the morning and evening." );
+	add_component( buttons + IDBTN_LIGHT_SHAFTS, 2 );
+
+	buttons[ IDBTN_LIGHTS ].init( button_t::square_state, "Lights of vehicles and streets" );
+	buttons[ IDBTN_LIGHTS ].set_tooltip( "At night vehicles and street lamps light up the ground." );
+	add_component( buttons + IDBTN_LIGHTS, 2 );
+
+	new_component<gui_label_t>( "Fireworks" );
+	static const char *fireworks_modes[visual_fx_t::MAX_FIREWORKS_MODES] = { "No fireworks", "In summer nights", "Every night" };
+	fireworks_setting.set_focusable( false );
+	for(  int i = 0;  i < visual_fx_t::MAX_FIREWORKS_MODES;  i++  ) {
+		fireworks_setting.new_component<gui_scrolled_list_t::const_text_scrollitem_t>( translator::translate( fireworks_modes[i] ), SYSCOL_TEXT );
+	}
+	fireworks_setting.set_selection( visual_fx_t::fireworks );
+	add_component( &fireworks_setting );
+	fireworks_setting.add_listener( this );
+
+	new_component<gui_label_t>( "Rain" );
+	static const char *rain_modes[visual_fx_t::MAX_RAIN_MODES] = { "No rain", "Rain from time to time", "Endless rain" };
+	rain_setting.set_focusable( false );
+	for(  int i = 0;  i < visual_fx_t::MAX_RAIN_MODES;  i++  ) {
+		rain_setting.new_component<gui_scrolled_list_t::const_text_scrollitem_t>( translator::translate( rain_modes[i] ), SYSCOL_TEXT );
+	}
+	rain_setting.set_selection( visual_fx_t::rain );
+	add_component( &rain_setting );
+	rain_setting.add_listener( this );
+
+	new_component<gui_label_t>( "Picture style" );
+	static const char *picture_styles[visual_fx_t::MAX_PICTURE_STYLES] = { "Normal picture", "Vivid", "Film", "Miniature", "Sepia" };
+	style_setting.set_focusable( false );
+	for(  int i = 0;  i < visual_fx_t::MAX_PICTURE_STYLES;  i++  ) {
+		style_setting.new_component<gui_scrolled_list_t::const_text_scrollitem_t>( translator::translate( picture_styles[i] ), SYSCOL_TEXT );
+	}
+	style_setting.set_selection( visual_fx_t::picture_style );
+	add_component( &style_setting );
+	style_setting.add_listener( this );
+
+	buttons[ IDBTN_SHADOWS ].init( button_t::square_state, "Drop shadows" );
+	buttons[ IDBTN_SHADOWS ].set_tooltip( "Buildings, trees and vehicles cast shadows on the ground." );
+	add_component( buttons + IDBTN_SHADOWS, 2 );
+
+	new_component<gui_label_t>( "Shadow strength (%)" );
+	shadow_strength.init( visual_fx_t::shadow_strength, visual_fx_t::MIN_SHADOW_STRENGTH, visual_fx_t::MAX_SHADOW_STRENGTH, 5 );
+	shadow_strength.add_listener( this );
+	add_component( &shadow_strength );
+
+	new_component<gui_label_t>( "Fixed hour of the light (-1: off)" );
+	light_hour.init( visual_fx_t::fixed_hour, -1, 23 );
+	light_hour.add_listener( this );
+	add_component( &light_hour );
+
 	// Scroll inverse checkbox
 	buttons[ IDBTN_SCROLL_INVERSE ].init( button_t::square_state, "4LIGHT_CHOOSE" );
 	add_component( buttons + IDBTN_SCROLL_INVERSE, 2 );
@@ -310,11 +409,52 @@ map_settings_t::map_settings_t()
 	time_setting.add_listener( this );
 }
 
+void map_settings_t::update_effects()
+{
+	if(  seen_revision != visual_fx_t::get_settings_revision()  ) {
+		seen_revision = visual_fx_t::get_settings_revision();
+		rain_setting.set_selection( visual_fx_t::rain );
+		fireworks_setting.set_selection( visual_fx_t::fireworks );
+		style_setting.set_selection( visual_fx_t::picture_style );
+		shadow_strength.set_value( visual_fx_t::shadow_strength );
+		light_hour.set_value( visual_fx_t::fixed_hour );
+	}
+}
+
+
 bool map_settings_t::action_triggered( gui_action_creator_t *comp, value_t v )
 {
+	if( &photo_mode == comp ) {
+		create_win( new photo_mode_t(), w_info, magic_photo_mode );
+		return true;
+	}
+	if( &film == comp ) {
+		create_win( new film_frame_t(), w_info, magic_film_frame );
+		return true;
+	}
 	// Brightness edit
 	if( &brightness == comp ) {
 		env_t::daynight_level = (sint8)v.i;
+	}
+	else if( &shadow_strength == comp ) {
+		visual_fx_t::shadow_strength = v.i;
+		visual_fx_t::save_settings();
+	}
+	else if( &rain_setting == comp ) {
+		visual_fx_t::rain = max( 0, min( visual_fx_t::MAX_RAIN_MODES - 1, (int)v.i ) );
+		visual_fx_t::save_settings();
+	}
+	else if( &fireworks_setting == comp ) {
+		visual_fx_t::fireworks = max( 0, min( visual_fx_t::MAX_FIREWORKS_MODES - 1, (int)v.i ) );
+		visual_fx_t::save_settings();
+	}
+	else if( &style_setting == comp ) {
+		visual_fx_t::picture_style = max( 0, min( visual_fx_t::MAX_PICTURE_STYLES - 1, (int)v.i ) );
+		visual_fx_t::save_settings();
+	}
+	else if( &light_hour == comp ) {
+		visual_fx_t::fixed_hour = v.i;
+		visual_fx_t::save_settings();
 	}
 	// Scroll speed edit
 	else if( &scrollspeed == comp ) {
@@ -989,6 +1129,46 @@ bool color_gui_t::action_triggered( gui_action_creator_t *comp, value_t p)
 		env_t::always_allow_closed_diagonal ^= 1;
 		tool_build_way_t::update_allow_closed_diagonal();
 		break;
+	case IDBTN_TIME_TINT:
+		visual_fx_t::time_tint ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_SHADOWS:
+		visual_fx_t::shadows ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_WATER_SPARKLE:
+		visual_fx_t::water_sparkle ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_NIGHT_GLOW:
+		visual_fx_t::night_glow ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_CLOUD_SHADOWS:
+		visual_fx_t::cloud_shadows ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_MORNING_MIST:
+		visual_fx_t::morning_mist ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_REFLECTIONS:
+		visual_fx_t::reflections ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_LIGHT_SHAFTS:
+		visual_fx_t::light_shafts ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_LIGHTS:
+		visual_fx_t::lights ^= 1;
+		visual_fx_t::save_settings();
+		break;
+	case IDBTN_PARTICLES:
+		visual_fx_t::particles ^= 1;
+		visual_fx_t::save_settings();
+		break;
 	default:
 		assert( 0 );
 	}
@@ -1034,6 +1214,18 @@ void color_gui_t::draw(scr_coord pos, scr_size size)
 	buttons[IDBTN_ONEWAY_RIBI_ONLY].enable(skinverwaltung_t::ribi_arrow!=NULL);
 	buttons[IDBTN_PROHIBIT_ONE_TILE_WAY].pressed = env_t::prohibit_one_tile_way;
 	buttons[IDBTN_ALWAYS_ALLOW_CLOSED_DIAGONAL].pressed = env_t::always_allow_closed_diagonal;
+
+	buttons[IDBTN_TIME_TINT].pressed = visual_fx_t::time_tint;
+	buttons[IDBTN_SHADOWS].pressed = visual_fx_t::shadows;
+	buttons[IDBTN_WATER_SPARKLE].pressed = visual_fx_t::water_sparkle;
+	buttons[IDBTN_NIGHT_GLOW].pressed = visual_fx_t::night_glow;
+	buttons[IDBTN_CLOUD_SHADOWS].pressed = visual_fx_t::cloud_shadows;
+	buttons[IDBTN_MORNING_MIST].pressed = visual_fx_t::morning_mist;
+	buttons[IDBTN_PARTICLES].pressed = visual_fx_t::particles;
+	buttons[IDBTN_REFLECTIONS].pressed = visual_fx_t::reflections;
+	buttons[IDBTN_LIGHT_SHAFTS].pressed = visual_fx_t::light_shafts;
+	buttons[IDBTN_LIGHTS].pressed = visual_fx_t::lights;
+	map_settings.update_effects();
 
 	// All components are updated, now draw them...
 	gui_frame_t::draw(pos, size);

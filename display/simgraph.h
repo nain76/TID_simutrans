@@ -178,6 +178,34 @@ void display_base_img_scaled(image_id n, scr_rect area, const sint8 player_nr CL
 
 void display_day_night_shift(int night);
 
+/**
+ * Sets the color of the light, instead of just a night level. Stays active until
+ * the next call of display_day_night_shift().
+ * @param r,g,b brightness of the channels, 256 is normal daylight
+ * @param lamps 0: lights show their day colors .. 256: lights show their night colors
+ */
+void display_set_light(int r, int g, int b, int lamps);
+
+/// original, unzoomed data of an image or NULL
+const PIXVAL *display_get_base_image_data(image_id image);
+
+/**
+ * Zoomed and recoloured image data as used for drawing right now. Position and size are only valid,
+ * if the return value is not NULL.
+ */
+const PIXVAL *display_get_current_image_data(image_id image, sint8 player_nr, scr_coord_val *x, scr_coord_val *y, scr_coord_val *w, scr_coord_val *h);
+
+/// pixels of the screen, display_get_width() pixels per line
+PIXVAL *display_get_framebuffer();
+/// pixels from one line of the frame buffer to the next, may be more than display_get_width()
+scr_coord_val display_get_framebuffer_pitch();
+
+/// 6 for RGB565, 5 for RGB555
+uint8 display_get_green_bits();
+
+/// Darkens the pixels covered by an (already drawn) image, where they are in a shadow. @see visual_fx_t
+void display_img_shade(const image_id n, scr_coord_val xp, scr_coord_val yp  CLIP_NUM_DEF);
+
 // scrolls horizontally, will ignore clipping etc.
 void display_scroll_band( const scr_coord_val start_y, const scr_coord_val x_offset, const scr_coord_val h );
 

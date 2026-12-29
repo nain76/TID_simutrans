@@ -1573,3 +1573,35 @@ Oak
 %s bypass %s
 9suburb
 %s mezzo %s
+film_kind_mixed
+Surprise me
+film_kind_map
+Introduce the map
+film_kind_events
+Highlights of the news
+film_kind_growth
+Growth over time
+film_kind_journey
+From the first to the last station
+film_largest_town %s %s
+The largest town, %s, with %s inhabitants.
+film_town %s %s
+This is %s with %s inhabitants.
+film_busiest_station %s
+The busiest station, %s.
+film_station %s
+A look at %s.
+film_best_convoy %s %s
+The best earner of the year, %s, on the way from %s.
+film_convoy %s %s
+%s, on the way from %s.
+film_from_to %s %s
+%s to %s
+film_journey %s
+A journey with %s from the first to the last station.
+film_arrival %s
+We arrive at %s.
+film_departure %s
+Next stop: %s.
+film_growth
+{date}: {town}, {population} inhabitants

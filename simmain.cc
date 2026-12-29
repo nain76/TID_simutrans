@@ -46,6 +46,8 @@
 
 #include "sys/simsys.h"
 #include "display/simgraph.h"
+#include "display/visual_fx.h"
+#include "display/film.h"
 #include "simevent.h"
 
 #include "simversion.h"
@@ -399,6 +401,9 @@ void print_help()
 		" -res N              starts in specified resolution: \n"
 		"                      1=640x480, 2=800x600, 3=1024x768, 4=1280x1024\n"
 		" -scenario NAME      Load scenario NAME\n"
+		" -film FILE          record a film of the game loaded with -load, FILE is the script\n"
+		" -film_out FILE      the film (*.mp4 needs the program ffmpeg, otherwise png files)\n"
+		" -film_preview       only save one png file for each shot\n"
 		" -screensize WxH     set screensize to width W and height H\n"
 		" -mcp-port PORT      start MCP (Model Context Protocol) server on PORT\n"
 		" -server [PORT]      starts program as server (for network game)\n"
@@ -587,6 +592,10 @@ int simu_main(int argc, char** argv)
 	//  * -set_workdir : Use the specified directory as data dir
 	//  * -use_workdir : Use the current directory as data dir
 	//  * otherwise    : Use the directory where the executable is located
+	// file names for -film are relative to this directory
+	char start_dir[PATH_MAX];
+	dr_getcwd( start_dir, lengthof(start_dir) );
+
 	if( const char *p = args.gimme_arg( "-set_workdir", 1 ) ) {
 		if(  dr_chdir( p )  ) {
 			cbuffer_t errmsg;
@@ -717,6 +726,8 @@ int simu_main(int argc, char** argv)
 	sint16 disp_width = 0;
 	sint16 disp_height = 0;
 	sint16 fullscreen = WINDOWED;
+
+	visual_fx_t::load_settings();
 
 	// continue parsing
 	dr_chdir( env_t::data_dir );
@@ -918,7 +929,36 @@ int simu_main(int argc, char** argv)
 		fullscreen = env_t::fullscreen;
 	}
 
-	if(args.has_arg("-screensize")) {
+	// script for a film, see display/film.h
+	std::string film_script;
+	const char *film_out = args.gimme_arg("-film_out", 1);
+	if(  const char *film_name = args.gimme_arg("-film", 1)  ) {
+		std::string error;
+		int film_width = 0, film_height = 0;
+		dr_chdir( start_dir );
+		FILE *file = dr_fopen( film_name, "rb" );
+		if(  file == NULL  ) {
+			error = "cannot read this file";
+		}
+		else {
+			char buf[1024];
+			while(  size_t n = fread( buf, 1, sizeof(buf), file )  ) {
+				film_script.append( buf, n );
+			}
+			fclose( file );
+			film_t::get_size( film_script, film_width, film_height, error );
+		}
+		dr_chdir( env_t::data_dir );
+		if(  !error.empty()  ) {
+			fprintf( stderr, "%s: %s\n", film_name, error.c_str() );
+			return EXIT_FAILURE;
+		}
+		// larger than the film to be able to zoom without steps
+		fullscreen = WINDOWED;
+		disp_width = ((film_width * 8) / 5 + 15) & ~15;
+		disp_height = (film_height * 8) / 5;
+	}
+	else if(args.has_arg("-screensize")) {
 		const char* res_str = args.gimme_arg("-screensize", 1);
 		int n = 0;
 
@@ -1758,6 +1798,19 @@ int simu_main(int argc, char** argv)
 		create_win( 0,0, new news_img("No soundfont found!\n\nMusic won't play until you load a soundfont from the sound options menu."), w_info, magic_none );
 	}
 #endif
+	int exit_code = EXIT_SUCCESS;
+	if(  !film_script.empty()  ) {
+		std::string error = "no savegame, use -load";
+		dr_chdir( start_dir );
+		const bool ok = !new_world  &&  film_t::record( welt, film_script, film_out ? film_out : "film.mp4", args.has_arg("-film_preview"), error );
+		if(  !ok  ) {
+			fprintf( stderr, "film: %s\n", error.c_str() );
+			exit_code = EXIT_FAILURE;
+		}
+		dr_chdir( env_t::user_dir );
+		env_t::quit_simutrans = true;
+	}
+
 	while(  !env_t::quit_simutrans  ) {
 		// play next tune?
 		check_midi();
@@ -1807,7 +1860,7 @@ int simu_main(int argc, char** argv)
 	log_sender.save_statistics();
 
 	// save settings
-	{
+	if(  film_script.empty()  ) {
 		dr_chdir( env_t::user_dir );
 		loadsave_t settings_file;
 		if(  settings_file.wr_open("settings.xml",loadsave_t::xml,0,"settings only/",SAVEGAME_VER_NR) == loadsave_t::FILE_STATUS_OK  ) {
@@ -1843,5 +1896,5 @@ int simu_main(int argc, char** argv)
 	freelist_t::free_all_nodes();
 #endif
 
-	return EXIT_SUCCESS;
+	return exit_code;
 }

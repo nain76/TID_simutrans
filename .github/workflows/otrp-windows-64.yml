@@ -6,6 +6,7 @@ on:
       - v*
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 jobs:
   wingdi32:
@@ -22,6 +23,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Test the film helper
+        run: ./.github/test-film-helper.ps1
+        shell: powershell
+        timeout-minutes: 3
+
       - name: CI-Build
         run: sh ./.github/build64.sh
         shell: msys2 {0}
@@ -31,7 +37,7 @@ jobs:
           if [[ $GITHUB_REF == refs/tags/* ]]; then
             echo "SUFFIX=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
           else
-            echo "SUFFIX=" >> $GITHUB_ENV
+            echo "SUFFIX=-visual" >> $GITHUB_ENV
           fi
         shell: msys2 {0}
 
@@ -46,7 +52,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sim-WinGDI64-OTRP${{ env.SUFFIX }}.exe
-          path: ./sim-WinGDI64-OTRP${{ env.SUFFIX }}.exe
+          path: |
+            ./sim-WinGDI64-OTRP${{ env.SUFFIX }}.exe
+            ./simutrans/text/ja.tab
+            ./simutrans/film_helper.ps1
 
   winsdl3:
     runs-on: windows-latest
@@ -71,7 +80,7 @@ jobs:
           if [[ $GITHUB_REF == refs/tags/* ]]; then
             echo "SUFFIX=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
           else
-            echo "SUFFIX=" >> $GITHUB_ENV
+            echo "SUFFIX=-visual" >> $GITHUB_ENV
           fi
         shell: msys2 {0}
 
@@ -86,4 +95,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sim-WinSDL3-OTRP${{ env.SUFFIX }}.exe
-          path: ./sim-WinSDL3-OTRP${{ env.SUFFIX }}.exe
+          path: |
+            ./sim-WinSDL3-OTRP${{ env.SUFFIX }}.exe
+            ./simutrans/text/ja.tab
+            ./simutrans/film_helper.ps1
