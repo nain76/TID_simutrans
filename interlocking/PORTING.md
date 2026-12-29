@@ -32,6 +32,19 @@ git diff -- vehicle/simvehicle.cc simworld.cc simmenu.h simmenu.cc Makefile \
 `grep -rn "TID_IL" --include=*.cc --include=*.h --include=Makefile .` で全部見つかる。
 `interlocking/interlocking.h` の `#define TID_INTERLOCKING 1` をコメントアウトすると、元の OTRP と同じ動作になる。
 
+## グラフィック・動画の変更も一緒に移す
+
+このブランチには【グラフィック】【動画】（[project/README.md](../project/README.md)）も入っている。こちらは `#ifdef` で切り分けず、
+描画・入力・起動・設定画面に直接書き足してある（`display/visual_fx.*` `display/film*` `display/simgraph16.cc` `display/simview.cc`
+`boden/grund.cc` `obj/simobj.*` `siminteraction.cc` `simmain.cc` `gui/display_settings.*` など。一覧は [project/graphics.md](../project/graphics.md)）。
+
+- OTRP を更新するときは、上の「手順」のように本体を置き換えるのではなく、**新しい OTRP のタグをこのブランチにマージする**
+  （例: `git merge otrp-v64_1_1`）。グラフィック・動画・連動盤の変更がまとめて残り、ぶつかった所だけ直せばよい。
+- 手順 6 の `hooks.patch` は連動盤のフックだけにする。`Makefile` などグラフィック・動画の変更も入るファイルは、
+  `TID_IL` の目印の部分だけを残す。
+- 移したら、全テスト（`interlocking/tests/run_all.sh`）に加えて、ゲームを起動して画面設定の効果と「動画を撮る」を目で確かめる。
+- 記録は [project/CHANGELOG.md](../project/CHANGELOG.md) の「統合の記録」にも書く。
+
 ## フック一覧
 
 行番号は版によってずれるので、**関数名と目印のコード**で場所を示す。
@@ -306,7 +319,10 @@ make -j$(nproc)
 #    テスト用シナリオは interlocking/tests/il-* へのリンクにする
 for sc in il-test il-tandem il-coupling il-via; do ln -sfn "$PWD/interlocking/tests/$sc" <wd>/pak64/scenario/$sc; done
 
-# 3. Windows 版: MinGW（g++-mingw-w64-x86-64-posix）と cmake を入れてから
+# 3. 全テスト（一部だけで済ませない）。ログは <wd>/test_logs に入る
+bash interlocking/tests/run_all.sh <wd> [スクリーンショットの保存先]
+
+# 4. Windows 版: MinGW（g++-mingw-w64-x86-64-posix）と cmake を入れてから
 sh interlocking/tools/build_windows.sh <作業フォルダ>
 ```
 

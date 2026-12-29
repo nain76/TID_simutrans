@@ -1,5 +1,7 @@
 # TID 連動盤（外部信号制御盤）— 試作（OTRP v64.1.1 ベース）
 
+> このページは【連動盤】と【TID】の説明書です。ほかの機能（【グラフィック】【動画】）と、機能の一覧・変更の記録・改善の頼み方は [project/README.md](../project/README.md) にあります。
+
 外部の盤（Web 盤・物理盤など）から、駅の信号と進路（番線の選択）を扱うための機能。
 設計は `documentation/interlocking_panel_design_ja.md` を参照。
 全区間在線・OuDiaSecond連携・遅延推定・共有設定・経由付き進路の実装設計は[Web連動盤拡張設計書](../documentation/interlocking_panel_extensions_design_ja.md)を参照。
