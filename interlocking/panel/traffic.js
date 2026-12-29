@@ -381,8 +381,15 @@ let networkMapRendered = null;
 // trains on its own tracks
 let networkCompany = localStore("network.company") || "";
 let networkShownCache = null;
+// a company chosen in another game (it stays in the browser) that has no track here is not used: all tracks are
+// shown, the choice is kept for the game it came from
+function networkCompanyActive(data = network) {
+	if (networkCompany === "" || !data?.tiles) return false;
+	const o = Number(networkCompany);
+	return data.tiles.some(t => t.o === o);
+}
 function networkShown(data = network) {
-	if (!data || networkCompany === "" || !data.tiles) return data;
+	if (!data || !data.tiles || !networkCompanyActive(data)) return data;
 	if (networkShownCache && networkShownCache.data === data && networkShownCache.company === networkCompany) return networkShownCache.view;
 	const o = Number(networkCompany);
 	const tiles = data.tiles.filter(t => t.o === o);
@@ -400,12 +407,12 @@ function renderNetworkCompany() {
 	const sel = document.getElementById("networkCompany");
 	if (!sel || !network?.tiles) return;
 	const owners = [...new Set(network.tiles.map(t => t.o).filter(o => typeof o === "number"))];
-	if (networkCompany !== "" && !owners.includes(Number(networkCompany))) owners.push(Number(networkCompany));
 	owners.sort((x, y) => x - y);
 	const html = `<option value="">全社の線路</option>` + owners.map(o => `<option value="${o}">${esc(trackOwnerName(o))}の線路</option>`).join("");
 	if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
-	sel.value = networkCompany;
-	sel.hidden = owners.length < 2 && networkCompany === "";
+	const active = networkCompanyActive();
+	sel.value = active ? networkCompany : "";
+	sel.hidden = owners.length < 2 && !active;
 }
 const operationConfig = { early: 120, late: 1800, diagram: -1, stationAliases: [] };
 try { Object.assign(operationConfig, JSON.parse(localStore("operationConfig") || "{}")); } catch (e) {}
@@ -519,7 +526,7 @@ function renderNetwork() {
 	if (!(typeof shownLine === "function" && (shownLine() || lnEdit))) renderNetworkMap(shown);
 	renderLine(network);
 	const diagram = operationData?.diagrams[operationConfig.diagram];
-	summary.textContent = (networkCompany !== "" ? `${trackOwnerName(Number(networkCompany))}の線路 ` : "接続線路 ") + `${shown.track_count} タイル・在線 ${shown.convoys.length} 編成` + (diagram ? ` ／ ${diagram.name}` : operationData ? " ／ ダイヤ未選択（在線表示のみ）" : " ／ ダイヤ未読込（在線表示のみ）");
+	summary.textContent = (networkCompanyActive() ? `${trackOwnerName(Number(networkCompany))}の線路 ` : "接続線路 ") + `${shown.track_count} タイル・在線 ${shown.convoys.length} 編成` + (diagram ? ` ／ ${diagram.name}` : operationData ? " ／ ダイヤ未選択（在線表示のみ）" : " ／ ダイヤ未読込（在線表示のみ）");
 	list.innerHTML = shown.convoys.map(c => {
 		const display = networkTrainDisplay(c, network);
 		return `<div class="item"><b>${esc(display.text)}</b><div class="${isDelayLate(display.delay) ? "network-delay-late" : ""}">${esc(display.delay.text)}</div><div>運用番号 ${esc(operationNumber(c.name))} <small>（編成 ${c.id}）</small></div><div class="hint" title="${esc(c.halt || "")}">${esc(displayStationName(c.halt) || "駅間")} (${esc(c.pos.join(", "))}) ／ 在線 ${c.occupied.length} タイル</div></div>`;

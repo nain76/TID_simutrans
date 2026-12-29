@@ -81,7 +81,17 @@ try {
 	// the company of the tracks and of the trains: another company's tracks only (none here) hide the train from the
 	// list and the map, a line panel shown still has it (the trains of other companies run on a company's tracks)
 	check(await page.evaluate(() => network.tiles.every(t => typeof t.o === "number") && typeof network.convoys[0].owner === "number"), "the tracks and the trains carry their company");
+	// a company of another game, without track here: all tracks (the choice stays in the browser)
 	await page.evaluate(() => { networkCompany = String(network.tiles[0].o + 1); renderNetwork(); });
+	check(!(await page.textContent("#networkTrains")).includes("列車はいません"), "a company without track here: all tracks, the train is listed");
+	// one track of another company (made up here, the map has one company), the train not on it
+	await page.evaluate(() => {
+		const on = new Set(network.convoys.flatMap(c => c.occupied.map(p => p.join(","))));
+		const t = network.tiles.find(t => !on.has(t.p.join(",")));
+		window.madeUp = { t, o: t.o };
+		network = Object.assign({}, network, { tiles: network.tiles.map(x => x === t ? Object.assign({}, x, { o: t.o + 1 }) : x) });
+		networkCompany = String(t.o + 1); renderNetwork();
+	});
 	check((await page.textContent("#networkTrains")).includes("列車はいません"), "the tracks of another company: no train in the list");
 	check(await page.$$eval("#lineMap .train", ts => ts.length > 0), "the line panel still shows the train");
 	await page.evaluate(() => { networkCompany = String(network.tiles[0].o); renderNetwork(); });

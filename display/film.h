@@ -36,7 +36,11 @@ public:
 	static const char *const LINES_SUFFIX;
 	/// The same film with captions in the picture
 	static const char *const CAPTIONS_SUFFIX;
+	/// the longest film, as the sum of the seconds of the shots
+	enum { MAX_SECONDS = 1800 };
 	static const char *const BACKUP_SAVE;
+	/// an earlier backup, which was still there when a new film started
+	static const char *const OLD_BACKUP_SAVE;
 
 	/// Reads the size of the film, returns false if the script is not valid
 	static bool get_size( const std::string &script, int &width, int &height, std::string &error );

@@ -2128,6 +2128,8 @@ static void calc_current_base_pal()
 
 void display_set_light(int r, int g, int b, int lamps)
 {
+	// a brighter setting of the night must not mix more than the night colour
+	lamps = lamps < 0 ? 0 : (lamps > 256 ? 256 : lamps);
 	if(  night_shift != NIGHT_SHIFT_LIGHT  ||  r != light_r  ||  g != light_g  ||  b != light_b  ||  lamps != light_lamps  ) {
 		night_shift = NIGHT_SHIFT_LIGHT;
 		light_r = r;
@@ -2709,7 +2711,13 @@ static void display_img_pc(scr_coord_val h, const scr_coord_val xp, const scr_co
 
 void display_img_shade(const image_id n, scr_coord_val xp, scr_coord_val yp  CLIP_NUM_DEF)
 {
-	if(  n >= anz_images  ||  images[n].data == NULL  ||  images[n].data[0] == NULL  ||  images[n].h <= 0  ) {
+	if(  n >= anz_images  ||  images[n].h <= 0  ) {
+		return;
+	}
+	if(  images[n].recode_flags & FLAG_REZOOM  ) {
+		rezoom_img( n );
+	}
+	if(  images[n].data[0] == NULL  ) {
 		return;
 	}
 	const PIXVAL *sp = images[n].data[0];

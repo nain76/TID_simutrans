@@ -279,6 +279,7 @@ v60 でこれらの名前や引数が変わっていたら、`interlocking/` 側
 - `coupling_more_test.py --case mid|depart [--relay]`: mid＝途中駅で切り離し、残った列車が出発点の手前から出る（y=12 の線）。
   depart＝番線の出発点のピンクのてこで、子編成が番線から連結しに行く
 - `coupling_platform_test.py [--relay]`: 番線で連結、終端駅で切り離し、それぞれ出発の進路で出す。シナリオ il-coupling
+- `child_process_test.cc`（C++、【動画】）: 動画撮影が ffmpeg などを呼ぶ所（`sys/child_process.cc`）。引数がそのまま届く、ゲームのソケットを渡さない、ない命令はエラー、kill で止まる
 
 選択信号の処理のほか、**`convoi_t` の到着（経路の終わりに着くと到着扱い）**と
 **`rail_vehicle_t::block_reserver()` がマス単位で予約すること**を前提にしている（縦列停車・同じ駅の別番線への停車）。

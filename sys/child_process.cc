@@ -39,6 +39,59 @@ static std::string quote( const std::string &arg )
 }
 
 
+/**
+ * The full path of a program without a folder: from the folder of the game, of Windows or of PATH,
+ * but never from the current folder, where anybody could have put a program of this name.
+ */
+static std::wstring find_program( const std::string &name )
+{
+	if(  name.find_first_of( "\\/:" ) != std::string::npos  ) {
+		return to_wide( name );
+	}
+	std::wstring path;
+	wchar_t buf[MAX_PATH];
+	DWORD len = GetModuleFileNameW( NULL, buf, MAX_PATH );
+	if(  len > 0  &&  len < MAX_PATH  ) {
+		std::wstring own( buf, len );
+		const size_t slash = own.find_last_of( L"\\/" );
+		if(  slash != std::wstring::npos  ) {
+			path = own.substr( 0, slash ) + L";";
+		}
+	}
+	len = GetSystemDirectoryW( buf, MAX_PATH );
+	if(  len > 0  &&  len < MAX_PATH  ) {
+		path += std::wstring( buf, len ) + L";";
+	}
+	len = GetWindowsDirectoryW( buf, MAX_PATH );
+	if(  len > 0  &&  len < MAX_PATH  ) {
+		path += std::wstring( buf, len ) + L";";
+	}
+	len = GetEnvironmentVariableW( L"PATH", NULL, 0 );
+	if(  len > 0  ) {
+		std::vector<wchar_t> env( len + 1 );
+		GetEnvironmentVariableW( L"PATH", &env[0], len + 1 );
+		std::wstring rest( &env[0] );
+		for(  size_t pos = 0;  pos <= rest.size();  ) {
+			size_t end = rest.find( L';', pos );
+			if(  end == std::wstring::npos  ) {
+				end = rest.size();
+			}
+			const std::wstring dir = rest.substr( pos, end - pos );
+			if(  !dir.empty()  &&  dir != L"."  ) {
+				path += dir + L";";
+			}
+			pos = end + 1;
+		}
+	}
+	std::vector<wchar_t> found( 32768 );
+	len = SearchPathW( path.c_str(), to_wide( name ).c_str(), L".exe", (DWORD)found.size(), &found[0], NULL );
+	if(  len == 0  ||  len >= found.size()  ) {
+		return std::wstring();
+	}
+	return std::wstring( &found[0], len );
+}
+
+
 child_process_t::child_process_t() : process( NULL ), input( NULL )
 {
 }
@@ -72,15 +125,41 @@ bool child_process_t::start( const std::vector<std::string> &args, const std::st
 	std::wstring wide_command = to_wide( command );
 	const std::wstring wide_directory = to_wide( directory );
 
-	STARTUPINFOW info;
+	const std::wstring program = args.empty() ? std::wstring() : find_program( args[0] );
+
+	// only these handles are given to the program, not the sockets of the game (which would stay in use as long as e.g. an editor runs)
+	HANDLE handles[2];
+	DWORD count = 0;
+	if(  read_end != NULL  &&  read_end != INVALID_HANDLE_VALUE  ) {
+		handles[count++] = read_end;
+	}
+	if(  log != INVALID_HANDLE_VALUE  ) {
+		handles[count++] = log;
+	}
+	SIZE_T attr_size = 0;
+	InitializeProcThreadAttributeList( NULL, 1, 0, &attr_size );
+	std::vector<char> attr_buf( attr_size > 0 ? attr_size : 1 );
+	LPPROC_THREAD_ATTRIBUTE_LIST attrs = (LPPROC_THREAD_ATTRIBUTE_LIST)&attr_buf[0];
+	const bool has_list = count > 0  &&  attr_size > 0  &&  InitializeProcThreadAttributeList( attrs, 1, 0, &attr_size );
+	const bool use_list = has_list  &&  UpdateProcThreadAttribute( attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, count * sizeof(HANDLE), NULL, NULL );
+
+	STARTUPINFOEXW info;
 	ZeroMemory( &info, sizeof(info) );
-	info.cb = sizeof(info);
-	info.dwFlags = STARTF_USESTDHANDLES;
-	info.hStdInput = read_end;
-	info.hStdOutput = log;
-	info.hStdError = log;
+	info.StartupInfo.cb = use_list ? sizeof(info) : sizeof(STARTUPINFOW);
+	info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+	info.StartupInfo.hStdInput = read_end;
+	info.StartupInfo.hStdOutput = log;
+	info.StartupInfo.hStdError = log;
+	if(  use_list  ) {
+		info.lpAttributeList = attrs;
+	}
 	PROCESS_INFORMATION child;
-	const BOOL ok = CreateProcessW( NULL, &wide_command[0], NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, directory.empty() ? NULL : wide_directory.c_str(), &info, &child );
+	const BOOL ok = !program.empty()  &&  CreateProcessW( program.c_str(), &wide_command[0], NULL, NULL, use_list ? TRUE : FALSE,
+		CREATE_NO_WINDOW | (use_list ? EXTENDED_STARTUPINFO_PRESENT : 0), NULL, directory.empty() ? NULL : wide_directory.c_str(),
+		&info.StartupInfo, &child );
+	if(  has_list  ) {
+		DeleteProcThreadAttributeList( attrs );
+	}
 	CloseHandle( read_end );
 	if(  log != INVALID_HANDLE_VALUE  ) {
 		CloseHandle( log );
@@ -211,6 +290,16 @@ bool child_process_t::start( const std::vector<std::string> &args, const std::st
 		}
 		if(  with_input  ) {
 			close( in[1] );
+		}
+		// do not give the sockets of the game to the program (an editor could keep them in use after the game ended)
+		long max_fd = sysconf( _SC_OPEN_MAX );
+		if(  max_fd < 0  ||  max_fd > 65536  ) {
+			max_fd = 65536;
+		}
+		for(  int fd = 3;  fd < max_fd;  fd++  ) {
+			if(  fd != failed[1]  ) {
+				close( fd );
+			}
 		}
 		if(  directory.empty()  ||  chdir( directory.c_str() ) == 0  ) {
 			signal( SIGPIPE, SIG_DFL );

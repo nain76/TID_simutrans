@@ -343,6 +343,15 @@ static bool parse_script( const std::string &text, film_script_t &script, std::s
 		error = "there is no shot in the script";
 		return false;
 	}
+	// scripts of the AI or of other programs must not start films of hours
+	float total = 0;
+	for(  size_t i = 0;  i < script.shots.size();  i++  ) {
+		total += script.shots[i].seconds;
+	}
+	if(  total > film_t::MAX_SECONDS  ) {
+		error = "the film is too long, at most 30 minutes";
+		return false;
+	}
 	return true;
 }
 
@@ -621,7 +630,7 @@ static void advance_game( karte_t *welt, float ms, bool display )
 
 static bool is_safe_name( const std::string &name )
 {
-	return !name.empty()  &&  name[0] != '-'  &&  name.find_first_of( "\"'`$%!^&|<>;*?\n\r" ) == std::string::npos;
+	return !name.empty()  &&  name[0] != '-'  &&  name.find_first_of( "\"'`$%!^&|<>;*?=\n\r" ) == std::string::npos;
 }
 
 
@@ -773,6 +782,9 @@ static bool read_wav( const std::string &filename, std::vector<sint16> &samples,
 				samples.push_back( (sint16)get_le( data, i, 2 ) );
 			}
 			return !samples.empty();
+		}
+		if(  size > data.size() - pos - 8  ) {
+			break;
 		}
 		pos += 8 + size + (size & 1);
 	}
@@ -993,7 +1005,7 @@ float recorder_t::speak( const std::string &text )
 		std::vector<sint16> samples;
 		uint32 rate = 0;
 		dr_remove( wav_file.c_str() );
-		if(  film_t::write_file( text_file, text )  &&  film_t::run_helper( args, get_temp( "_log.txt" ) )
+		if(  film_t::write_file( text_file, text )  &&  film_t::run_helper( args, get_temp( "_say_log.txt" ) )
 			&&  read_wav( wav_file, samples, rate )  &&  (voice.empty()  ||  rate == voice_rate)  ) {
 			voice_rate = rate;
 			const size_t offset = std::max( voice.size(), (size_t)(start * rate) );
@@ -1008,6 +1020,7 @@ float recorder_t::speak( const std::string &text )
 		}
 		dr_remove( text_file.c_str() );
 		dr_remove( wav_file.c_str() );
+		dr_remove( get_temp( "_say_log.txt" ).c_str() );
 	}
 	const int width = max( 1, get_text_width( text ) );
 	if(  length == 0  ) {
@@ -1076,6 +1089,19 @@ bool recorder_t::load( const shot_t &shot, std::string &error )
 		return parse_error( error, shot.line, "cannot load " + shot.load + " (not found, or another pak)" );
 	}
 	const std::string backup = std::string( env_t::user_dir ) + SAVE_PATH_X + film_t::BACKUP_SAVE;
+	if(  !has_loaded  ) {
+		// a backup left by a film, which did not end, may be the only copy of a game: keep it
+		FILE *old = dr_fopen( backup.c_str(), "rb" );
+		if(  old  ) {
+			fclose( old );
+			const std::string kept = std::string( env_t::user_dir ) + SAVE_PATH_X + film_t::OLD_BACKUP_SAVE;
+			dr_remove( kept.c_str() );
+			if(  dr_rename( backup.c_str(), kept.c_str() ) != 0  ) {
+				return parse_error( error, shot.line, std::string( "cannot keep the backup of an earlier film, rename " ) + film_t::BACKUP_SAVE );
+			}
+			film_t::add_note( "A backup of an earlier film was kept as _film_backup_old.sve." );
+		}
+	}
 	if(  !has_loaded  &&  !welt->save( backup.c_str(), false, SAVEGAME_VER_NR, true )  ) {
 		return parse_error( error, shot.line, "cannot save the current game" );
 	}
@@ -1173,6 +1199,10 @@ bool film_t::add_captions( const std::string &name, std::string &error )
 	const size_t slash = name.find_last_of( "/\\" );
 	const std::string folder = slash == std::string::npos ? "" : name.substr( 0, slash + 1 );
 	const std::string base = name.substr( folder.size() );
+	if(  !is_safe_name( base )  ) {
+		error = "this file name is not allowed";
+		return false;
+	}
 	const std::string log_file = name + "_log.txt";
 	const char *start[] = { "ffmpeg", "-y", "-loglevel", "error", "-i" };
 	std::vector<std::string> args( start, start + lengthof(start) );
@@ -1442,7 +1472,15 @@ bool recorder_t::record( std::string &error )
 			fflush( stdout );
 		}
 	}
-	if(  video_started  ) {
+	if(  video_started  &&  !ok  &&  error != "cannot write the video"  ) {
+		// stopped or failed while ffmpeg still runs: do not encode the rest
+		video.kill();
+		dr_remove( get_temp( "_raw.mp4" ).c_str() );
+		dr_remove( get_temp( "_log.txt" ).c_str() );
+		dr_remove( (name + ".srt").c_str() );
+		dr_remove( (name + film_t::LINES_SUFFIX).c_str() );
+	}
+	else if(  video_started  ) {
 		std::string video_error;
 		if(  !finish_video( video_error )  ) {
 			error = ok  ||  error == "cannot write the video" ? video_error : error;
@@ -1465,6 +1503,7 @@ const char *const film_t::STOPPED = "Recording was stopped.";
 const char *const film_t::CAPTIONS_SUFFIX = "_jimaku.mp4";
 const char *const film_t::LINES_SUFFIX = "_serifu.txt";
 const char *const film_t::BACKUP_SAVE = "_film_backup.sve";
+const char *const film_t::OLD_BACKUP_SAVE = "_film_backup_old.sve";
 std::string film_t::notes;
 
 

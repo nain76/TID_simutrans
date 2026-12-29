@@ -2485,3 +2485,11 @@ The film was saved as\n%s
 動画を保存しました\n%s
 The film was not recorded:
 撮影できませんでした:
+Captions cannot be added in network games.
+ネットワークゲーム中は字幕を入れられません。
+A backup of an earlier film was kept as _film_backup_old.sve.
+前の撮影の退避ファイルを _film_backup_old.sve として残しました。
+the film is too long, at most 30 minutes
+動画が長すぎます（30分まで）
+this file name is not allowed
+このファイル名は使えません

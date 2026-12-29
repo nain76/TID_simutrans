@@ -882,7 +882,11 @@ void film_plan_t::run_request( karte_t *welt )
 		pending_captions.clear();
 		std::string error;
 		cbuffer_t buf;
-		if(  film_t::add_captions( name, error )  ) {
+		if(  env_t::networkmode  ) {
+			// ffmpeg would stop the game for everybody until it is done
+			buf.printf( "%s\n%s", translator::translate( "The captions were not added:" ), translator::translate( "Captions cannot be added in network games." ) );
+		}
+		else if(  film_t::add_captions( name, error )  ) {
 			buf.printf( translator::translate( "The film was saved as\n%s" ), (name + film_t::CAPTIONS_SUFFIX).c_str() );
 		}
 		else {

@@ -194,5 +194,6 @@ console.log(`PASS: line panel draft: shortened, stations (boxes / platform marks
 	assert.deepEqual(v.convoys.map(c => c.id), [1], "the train of company 3 on its tracks is shown, the other not");
 	assert.deepEqual(v.convoys[0].pos, [1, 0, 0], "placed on the shown part of it");
 	assert.equal(run("networkShown(net)"), v, "kept while nothing changes");
+	assert.equal(run(`networkCompany = "7"; networkShown(net)`), context.net, "a company of another game (no track here): all tracks");
 	console.log("PASS company filter");
 }

@@ -43,7 +43,8 @@ function Invoke-ClaudeCode([string]$prompt) {
     $folder = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'simutrans_film')
     [void][IO.Directory]::CreateDirectory($folder)
     Set-Location -LiteralPath $folder
-    $lines = $prompt | & claude -p --output-format text
+    # names in the game could hide instructions: the AI only writes text, it must not run anything
+    $lines = $prompt | & claude -p --output-format text --disable-slash-commands --disallowedTools 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent'
     if ($LASTEXITCODE -ne 0) { throw ('claude: ' + ($lines -join ' ')) }
     return ($lines -join "`n")
 }

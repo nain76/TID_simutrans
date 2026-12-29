@@ -1,5 +1,5 @@
 #!/bin/bash
-# The whole test suite of the interlocking panel / TID (Linux headless build). Run every test, not a part of them.
+# The whole test suite (Linux headless build): interlocking panel / TID, and the program launcher of the film recorder. Run every test, not a part of them.
 #   bash interlocking/tests/run_all.sh <work dir> [screenshot dir]
 #   <work dir>: simutrans/ config text script themes font and pak64, with pak64/scenario/il-* linked to
 #   interlocking/tests/il-* (see interlocking/PORTING.md, "作業環境を作り直す")
@@ -21,6 +21,7 @@ run coupling_more_depart python3 $T/coupling_more_test.py --sim $SIM --workdir "
 for t in panel_test panel_custom_test panel_tandem_test panel_via_test panel_line_test panel_line_run_test; do run $t node $T/$t.mjs $SIM "$WD" "$SHOTS"; done
 for t in route_via_test panel_traffic_test route_via_browser_test panel_traffic_browser_test line_draft_test; do run $t node $T/$t.mjs; done
 for t in aliases_blob_test operations_blob_test network_eta_test; do run $t bash -c "g++ -std=c++14 -O1 -fsanitize=address,undefined -I. $T/$t.cc -o '$OUT/$t' && '$OUT/$t'"; done
+run child_process_test bash -c "g++ -std=c++14 -O1 -fsanitize=address,undefined -I. $T/child_process_test.cc sys/child_process.cc -o '$OUT/child_process_test' && '$OUT/child_process_test'"
 run panel_schedule python3 $T/schedule_run_test.py --sim $SIM --workdir "$WD"
 echo "TOTAL pass=$pass fail=$fail (logs in $OUT)"
 [ $fail = 0 ]
