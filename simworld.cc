@@ -4427,6 +4427,9 @@ void karte_t::step()
 	// wait for all threaded operations to complete
 	thread_pool.wait_for_all();
 
+	// MCP tool calls that need the world step (e.g. route searches) run here
+	mcp_server_t::step_world_tasks(this);
+
 	// now step all towns (to generate passengers)
 	DBG_DEBUG4("karte_t::step", "step cities");
 	sint64 bev=0;

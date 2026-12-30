@@ -1,6 +1,7 @@
 # AI（Claude）が作業するときの決まり
 
 このリポジトリは Simutrans OTRP に、次の機能を足したものです。まず [project/README.md](project/README.md) を読んでください。
+OTRP 本体のソースの場所・ビルド・本家のテストの手引きは、本家の [AGENTS.md](AGENTS.md) にあります。
 
 - 【連動盤】信号制御盤 — `interlocking/`
 - 【TID】全区間在線・路線盤 — `interlocking/`（`panel/traffic.js` `panel/line.js`）
