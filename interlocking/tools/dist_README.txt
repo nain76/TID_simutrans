@@ -1,4 +1,4 @@
-TID_simutrans（Simutrans OTRP v64.1.1 ベース） Windows 64bit 版
+TID_simutrans（Simutrans OTRP v64.3.1 ベース） Windows 64bit 版
 ビルド元: nain76/TID_simutrans ブランチ claude/laughing-curie-1apqbj（コミット @COMMIT@）
 
 この exe には次の 4 つの機能が入っています。

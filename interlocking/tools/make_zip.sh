@@ -6,7 +6,7 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$(mkdir -p "$1" && cd "$1" && pwd)
 cd "$R"
 H=$(git rev-parse --short HEAD)
-N=TID-simutrans-OTRP-v64.1.1-win64-$H
+N=TID-simutrans-OTRP-v64.3.1-win64-$H
 D="$OUT/$N"
 rm -rf "$D" "$D.zip"
 mkdir -p "$D/text"

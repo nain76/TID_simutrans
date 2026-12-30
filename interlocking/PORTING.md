@@ -39,7 +39,7 @@ git diff -- vehicle/simvehicle.cc simworld.cc simmenu.h simmenu.cc Makefile \
 `boden/grund.cc` `obj/simobj.*` `siminteraction.cc` `simmain.cc` `gui/display_settings.*` など。一覧は [project/graphics.md](../project/graphics.md)）。
 
 - OTRP を更新するときは、上の「手順」のように本体を置き換えるのではなく、**新しい OTRP のタグをこのブランチにマージする**
-  （例: `git merge otrp-v64_1_1`）。グラフィック・動画・連動盤の変更がまとめて残り、ぶつかった所だけ直せばよい。
+  （例: `git merge otrp-v64_3_1`）。グラフィック・動画・連動盤の変更がまとめて残り、ぶつかった所だけ直せばよい。
 - 手順 6 の `hooks.patch` は連動盤のフックだけにする。`Makefile` などグラフィック・動画の変更も入るファイルは、
   `TID_IL` の目印の部分だけを残す。
 - 移したら、全テスト（`interlocking/tests/run_all.sh`）に加えて、ゲームを起動して画面設定の効果と「動画を撮る」を目で確かめる。
@@ -176,6 +176,18 @@ v60 で関数が分割・改名されていたら、「役割」に合う場所�
 - `Simutrans-Main.vcxitems`: `simworld.cc` の `ClCompile` の後に同じ 5 ファイル。
 
 ## 移植の記録
+
+### v64.1.1 → v64.3.1（2026-12-30）
+
+- このときはもう【グラフィック】【動画】も同じブランチに入っていたので、上の「グラフィック・動画の変更も一緒に移す」のとおり、
+  本家のタグをマージした: `git fetch https://github.com/teamhimeh/simutrans.git tag v64_3_1` → `git tag otrp-v64_3_1 FETCH_HEAD` → `git merge otrp-v64_3_1`
+  （v64.2 系も含めて本家 36 コミット）
+- 衝突は 2 か所。`network/mcp_tools.cc`（本家が MCP ツール estimate_build_cost・list_addons・check_electrification を足した所が、
+  【動画】の plan_film・get_film_facts・record_film と同じ場所）は両方を残した。`CLAUDE.md`（本家は `@AGENTS.md` の 1 行）は
+  こちらの決まりを残し、本家の AGENTS.md を指す 1 行を足した。
+- フック H1〜H9 はすべて元の場所に残った（`check_hooks.sh`）。本家の変更のうち連動盤に関係しそうなもの:
+  三方向のマスの予約（#851、`rail_vehicle_t::can_enter_tile`）、短い番線の警告（#845）。全テストで確認する。
+- 全テスト: 34 本すべて通った（一度で）。Windows 版のビルドも通った（実機・Wine での起動確認はしていない）。
 
 ### v62.4.2 → v64.1.1（2026-12）
 
