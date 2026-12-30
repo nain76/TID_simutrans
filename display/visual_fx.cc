@@ -3010,7 +3010,11 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 	}
 
 	if(  water_sparkle  &&  raster >= 16  ) {
-		const int frame = welt->is_fast_forward() ? water_frame : (int)((welt->get_ticks() / WATER_FRAME_MS) % WATER_FRAMES);
+		// Each new frame redraws every water tile on the screen. Thus the glints follow the real time, not the faster
+		// game time, and change less often when zoomed out (many tiles, tiny glints). Films use the game time.
+		const uint32 frame_ms = WATER_FRAME_MS * (uint32)clamp( 64 / max( raster, 1 ), 1, 4 );
+		const uint32 now_ms = film_hour >= 0.0f ? welt->get_ticks() : dr_time();
+		const int frame = welt->is_fast_forward() ? water_frame : (int)((now_ms / frame_ms) % WATER_FRAMES);
 		water_frame_changed = frame != water_frame;
 		water_frame = frame;
 		if(  water_frames[frame].raster != raster  ) {
