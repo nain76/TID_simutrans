@@ -80,6 +80,7 @@
 
 | 日付 | 内容 | コミット |
 |---|---|---|
+| 2026-12-31 | 訳を足す道具 `ja_tsuiki.bat`（`interlocking/tools/ja_tsuiki.ps1`・`make_tsuiki.sh`）：ダブルクリックで `text\ja.tab` に足す。目印の行で囲み、何度実行しても二重にならない。控えを作り、最後の空の行（組がずれる原因）と前の版の貼り付け・置き間違えたファイルも片付ける。zip の訳はこれに一本化 | （このコミット） |
 | 2026-12-31 | 追加の訳を「ja.tab に貼り付け」から「pak の text フォルダに置く」`ja_tid.tab` に変更（ゲームが自動で読み込む。ja.tab の編集は不要）。前の `text/ja_tid_add.tab` は本体の text フォルダに置くと言語の 1 つとして読まれてしまうため廃止。ランチャーではサーバーの pak に置いて配る | `fb1220bb8` |
 | 2026-12-31 | ランチャーで配れないファイル（スクリプト）だけの zip を作る `interlocking/tools/make_extras.sh`（`film_helper.ps1`・`il_cli.py`・置き場所と ffmpeg の入れ方の説明） | `8548cce36` |
 | 2026-12-31 | Simutrans を入れていない人にも渡せる「すぐに遊べるセット」の zip を作る `interlocking/tools/make_portable.sh`（exe・ゲームのデータ・pak64・盤・説明 `README_TID.txt`） | `a5f663290` |
