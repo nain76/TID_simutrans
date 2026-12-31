@@ -11,8 +11,12 @@ TID_simutrans（Simutrans OTRP v64.3.1 ベース） Windows 64bit 版
 ■ 入れ方
 1. sim-WinGDI-OTRP-TID.exe を Simutrans のフォルダ（今の exe と同じ所）に置く。
 2. interlocking_panel フォルダを、同じく Simutrans のフォルダに置く。
-3. text フォルダの ja.tab と en.tab を、Simutrans の text フォルダに上書きする
-   （グラフィック・動画の画面の文が日本語になる。元のファイルは念のため控えておく）。
+3. text フォルダの ja_tid_add.tab の中身を、Simutrans の text フォルダにある ja.tab の
+   いちばん最後に貼り付けて保存する（文字コードは UTF-8 のまま）。グラフィック・動画の画面の文が
+   日本語になる。ja.tab は上書きしないこと（ほかの画面の訳がなくなる）。元のファイルは念のため控えておく。
+   英語で遊ぶときは en_tid_add.tab を en.tab の最後に同じように足す。
+   新しい版に入れ替えるときは、新しい ja_tid_add.tab をまた最後に足せばよい（同じ文は後ろの訳が使われる）。
+   気になるなら、前に足した部分（先頭が「# TID_simutrans」の行から下）を消してから足す。
 4. 動画を撮るなら film_helper.ps1 も exe と同じフォルダに置き、ffmpeg.exe も同じフォルダに置く
    （ffmpeg は https://ffmpeg.org/download.html から）。
 

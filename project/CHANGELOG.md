@@ -80,6 +80,7 @@
 
 | 日付 | 内容 | コミット |
 |---|---|---|
+| 2026-12-31 | 配布 zip の訳を「追記用」に：このブランチで足した文だけの `text/ja_tid_add.tab`・`en_tid_add.tab` を入れ、ja.tab そのものは入れない（置き換えるとほかの画面の訳がなくなるため）。`interlocking/tools/tab_additions.py` で作る | （このコミット） |
 | 2026-12-29 | 4 機能の案内（`project/` の README・CHANGELOG・REQUESTS・graphics.md、`CLAUDE.md`）を作る。全テストを 1 本で流す `interlocking/tests/run_all.sh`、配布用 zip を作る `interlocking/tools/make_zip.sh` を足す | `746ebc356` |
 | 2026-12-25 | Windows GDI 版のビルドの並列数を制限、手動で Windows ビルドを始められる、日本語の文を同梱（GitHub Actions） | `227bf893f` `981c99d00` |
 | 2026-12-19 | `build_windows.sh`：リポジトリの場所の探し方、windres の前処理 | `8b1332910` |

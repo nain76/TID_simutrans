@@ -47,7 +47,7 @@ Simutrans OTRP（v64.3.1 ベース）に、自分たちで作った機能を足�
 
 - Linux（テスト用）: `make`（設定は `config.default`）。作り直す手順は [interlocking/PORTING.md](../interlocking/PORTING.md) の「作業環境を作り直す」。
 - Windows 64bit: `interlocking/tools/build_windows.sh <作業フォルダ>`（MinGW でクロスビルド）。
-- 配布する zip には、exe・`interlocking_panel` フォルダ（`interlocking/panel/` のコピー）・`il_cli.py`・`film_helper.ps1`・説明書を入れます。【動画】で mp4 を作るには、利用者が `ffmpeg.exe` を exe と同じフォルダに置きます。
+- 配布する zip（`interlocking/tools/make_zip.sh` で作る）には、exe・`interlocking_panel` フォルダ（`interlocking/panel/` のコピー）・`il_cli.py`・`film_helper.ps1`・説明書と、追記用の訳 `text/ja_tid_add.tab`・`en_tid_add.tab`（このブランチで足した文だけ。利用者が自分の ja.tab の最後に足す）を入れます。リポジトリの `simutrans/text/ja.tab` は OTRP の文しか入っていないので、ゲームの ja.tab を置き換える用には配りません。OTRP を更新したら、`make_zip.sh` の `OTRP_TAG` も新しいタグにします。【動画】で mp4 を作るには、利用者が `ffmpeg.exe` を exe と同じフォルダに置きます。
 
 ## テスト
 
