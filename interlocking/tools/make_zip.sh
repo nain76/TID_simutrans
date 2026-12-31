@@ -9,6 +9,7 @@ H=$(git rev-parse --short HEAD)
 N=TID-simutrans-OTRP-v64.3.1-win64-$H
 D="$OUT/$N"
 rm -rf "$D" "$D.zip"
+mkdir -p "$D"
 cp build/win64/sim-WinGDI-OTRP-TID.exe "$D/"
 cp -r interlocking/panel "$D/interlocking_panel"
 cp interlocking/tools/il_cli.py simutrans/film_helper.ps1 "$D/"
