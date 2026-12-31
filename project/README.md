@@ -47,6 +47,7 @@ Simutrans OTRP（v64.3.1 ベース）に、自分たちで作った機能を足�
 
 - Linux（テスト用）: `make`（設定は `config.default`）。作り直す手順は [interlocking/PORTING.md](../interlocking/PORTING.md) の「作業環境を作り直す」。
 - Windows 64bit: `interlocking/tools/build_windows.sh <作業フォルダ>`（MinGW でクロスビルド）。
+- ランチャーで配る物は `interlocking/tools/make_launcher_zip.sh <出力先>` で作る（exe・`interlocking_panel`・訳を足した `text/ja.tab`・`en.tab`。スクリプトは入れない）。管理者がサーバーの Simutrans のフォルダに上書きで展開して公開し直す。
 - ランチャーで配る場合: ランチャーは exe・ゲームのデータ・`interlocking_panel` を配るが、スクリプト（`film_helper.ps1`・`il_cli.py`）と ffmpeg.exe は配らない決まり。これらは `interlocking/tools/make_extras.sh <出力先>` で作る zip を使う人に渡す。追加の訳は、サーバー側で `ja_tsuiki.bat` を実行して `text/ja.tab` に足し、本体を公開し直せばランチャーで届く（友人の PC で足しても、同期で元に戻る）。
 - Simutrans を入れていない人に渡すときは、`interlocking/tools/make_portable.sh <出力先>` で「すぐに遊べるセット」を作ります（exe・`simutrans/` のゲームのデータ・pak64・盤・説明 `README_TID.txt`。説明の元は `interlocking/tools/portable_README.txt`）。
 - 配布する zip（`interlocking/tools/make_zip.sh` で作る）には、exe・`interlocking_panel` フォルダ（`interlocking/panel/` のコピー）・`il_cli.py`・`film_helper.ps1`・説明書と、追加の訳を足す道具 `ja_tsuiki/`（`ja_tsuiki.bat`・`.ps1`・`.txt`。`interlocking/tools/make_tsuiki.sh` で作る）を入れます。利用者が `ja_tsuiki.bat` をダブルクリックすると、このブランチで足した文だけを `text\ja.tab` の最後に足します（目印の行で囲むので何度実行しても二重にならない。控えを作る。最後の空の行も消す）。別の方法として、`tab_additions.py` で作る `ja_tid.tab` を pak の `text/` フォルダに置いても読まれます（`simutrans/text/` に置くと言語の 1 つとして読まれてしまうので置かない）。リポジトリの `simutrans/text/ja.tab` は OTRP の文しか入っていないので、ゲームの ja.tab を置き換える用には配りません。OTRP を更新したら、`make_zip.sh` の `OTRP_TAG` も新しいタグにします。【動画】で mp4 を作るには、利用者が `ffmpeg.exe` を exe と同じフォルダに置きます。
