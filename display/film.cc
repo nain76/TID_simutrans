@@ -6,6 +6,7 @@
 #include "film.h"
 
 #include <math.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <algorithm>
@@ -888,6 +889,12 @@ bool film_t::run_helper( const std::vector<std::string> &arguments, const std::s
 	args.push_back( script );
 	args.insert( args.end(), arguments.begin(), arguments.end() );
 
+	struct stat st;
+	if(  stat( script.c_str(), &st ) != 0  ) {
+		// tell the caller, why nothing happened
+		write_file( log_file, "NO_HELPER " + script );
+		return false;
+	}
 	child_process_t child;
 	return child.start( args, "", log_file, false )  &&  wait_for_end( child ) == 0;
 }

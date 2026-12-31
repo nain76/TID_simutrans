@@ -1595,6 +1595,8 @@ film_best_convoy %s %s
 The best earner of the year, %s, on the way from %s.
 film_convoy %s %s
 %s, on the way from %s.
+film_company %s %s
+Welcome to %s. We start at %s.
 film_from_to %s %s
 %s to %s
 film_journey %s

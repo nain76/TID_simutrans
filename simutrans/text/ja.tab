@@ -2447,6 +2447,10 @@ film_best_convoy %s %s
 今年の稼ぎ頭、%s。%sを走っています。
 film_convoy %s %s
 %s。%sを結んでいます。
+film_company %s %s
+%sをご紹介します。まずは%sから。
+This company has no stations or vehicles in service, therefore the film shows the map.
+この会社には、使われている駅も走っている乗り物もないので、マップ全体を撮りました。
 film_from_to %s %s
 %sから%s
 film_journey %s
@@ -2471,6 +2475,10 @@ No AI was found, therefore the game wrote the script itself.
 AIの設定が見つからないので、ゲームが台本を作りました。
 The AI did not answer, therefore the game wrote the script itself.
 AIから返事がなかったので、ゲームが台本を作りました。
+film_helper.ps1 was not found in the folder of the game, therefore the game wrote the script itself.
+ゲームのフォルダに film_helper.ps1 が見つからないので、ゲームが台本を作りました。film_helper.ps1 を、ゲームの exe と同じフォルダに置いてください。
+There was no error message. Is Claude Code signed in? Run claude once in a command prompt.
+エラーの文は出ていません。Claude Code にサインインしていますか？コマンドプロンプトで claude を一度起動して確かめてください。
 The script of the AI had errors, therefore the game wrote the script itself.
 AIの台本に間違いがあったので、ゲームが台本を作りました。
 Recording was stopped.

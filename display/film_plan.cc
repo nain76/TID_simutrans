@@ -226,13 +226,19 @@ std::string film_plan_t::get_facts( karte_t *welt, const std::string &saves )
 		sprintf( buf, "; %u; %d; %d,%d\n", towns[i]->get_einwohner(), (int)towns[i]->get_wachstum(), towns[i]->get_pos().x, towns[i]->get_pos().y );
 		text += clean( towns[i]->get_name() ) + buf;
 	}
-	text += "stations, the busiest first (name; passengers and goods in two months; tile):\n";
+	text += "companies (name):\n";
+	for(  int i = 0;  i < MAX_PLAYER_COUNT;  i++  ) {
+		if(  const player_t *player = welt->get_player( i )  ) {
+			text += clean( player->get_name() ) + "\n";
+		}
+	}
+	text += "stations, the busiest first (name; passengers and goods in two months; tile; company):\n";
 	const std::vector<halthandle_t> halts = get_halts();
 	for(  uint i = 0;  i < halts.size()  &&  i < 25;  i++  ) {
-		sprintf( buf, "; %d; %d,%d\n", (int)get_passengers( halts[i] ), halts[i]->get_basis_pos().x, halts[i]->get_basis_pos().y );
-		text += clean( halts[i]->get_name() ) + buf;
+		sprintf( buf, "; %d; %d,%d; ", (int)get_passengers( halts[i] ), halts[i]->get_basis_pos().x, halts[i]->get_basis_pos().y );
+		text += clean( halts[i]->get_name() ) + buf + (halts[i]->get_owner() ? clean( halts[i]->get_owner()->get_name() ) : "-") + "\n";
 	}
-	text += "convoys, the most profitable first (name; type; vehicles; profit of this year; line; stops):\n";
+	text += "convoys, the most profitable first (name; type; vehicles; profit of this year; company; line; stops):\n";
 	const std::vector<convoihandle_t> convois = get_convois( welt );
 	int per_type[4] = { 0, 0, 0, 0 };
 	for(  uint i = 0;  i < convois.size();  i++  ) {
@@ -242,7 +248,7 @@ std::string film_plan_t::get_facts( karte_t *welt, const std::string &saves )
 			continue;
 		}
 		sprintf( buf, "; %s; %d; %d; ", type, (int)convois[i]->get_vehicle_count(), (int)(convois[i]->get_jahresgewinn() / 100) );
-		text += clean( convois[i]->get_internal_name() ) + buf + (convois[i]->get_line().is_bound() ? clean( convois[i]->get_line()->get_name() ) : "-") + "; ";
+		text += clean( convois[i]->get_internal_name() ) + buf + (convois[i]->get_owner() ? clean( convois[i]->get_owner()->get_name() ) : "-") + "; " + (convois[i]->get_line().is_bound() ? clean( convois[i]->get_line()->get_name() ) : "-") + "; ";
 		const std::vector<halthandle_t> stops = get_stops( convois[i] );
 		for(  uint j = 0;  j < stops.size()  &&  j < 12;  j++  ) {
 			text += (j ? " - " : "") + clean( stops[j]->get_name() );
@@ -339,6 +345,43 @@ static bool is_wanted( const std::string &wish, const std::string &name )
 		}
 	}
 	return false;
+}
+
+
+/// "Foo railway(alice/bob)" -> "Foo railway": the names of the players are often added in brackets
+static std::string get_company_name( const player_t *player )
+{
+	std::string name = player->get_name();
+	size_t cut = std::min( name.find( '(' ), name.find( "\xEF\xBC\x88" ) ); // ( or the wide one
+	if(  cut != std::string::npos  &&  cut > 0  ) {
+		name = name.substr( 0, cut );
+	}
+	while(  !name.empty()  &&  name[name.size() - 1] == ' '  ) {
+		name.erase( name.size() - 1 );
+	}
+	return name;
+}
+
+
+/// the company named in the wish (with or without the names of the players), or NULL
+static player_t *find_company( karte_t *welt, const std::string &wish, uint min_name )
+{
+	player_t *found = NULL;
+	size_t found_size = 0;
+	for(  int i = 0;  i < MAX_PLAYER_COUNT;  i++  ) {
+		player_t *player = welt->get_player( i );
+		if(  player == NULL  ) {
+			continue;
+		}
+		const std::string full = player->get_name(), name = get_company_name( player );
+		const std::string &match = wish.find( full ) != std::string::npos ? full : name;
+		// the longest name wins ("Foo railway group" before "Foo railway")
+		if(  match.size() >= min_name  &&  match.size() > found_size  &&  wish.find( match ) != std::string::npos  ) {
+			found = player;
+			found_size = match.size();
+		}
+	}
+	return found;
 }
 
 
@@ -565,10 +608,45 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	}
 
 	// names and types in the wish
-	const std::vector<const stadt_t *> towns = get_towns( welt );
-	const std::vector<halthandle_t> halts = get_halts();
-	const std::vector<convoihandle_t> convois = get_convois( welt );
+	std::vector<const stadt_t *> towns = get_towns( welt );
+	std::vector<halthandle_t> halts = get_halts();
+	std::vector<convoihandle_t> convois = get_convois( welt );
 	const uint min_name = 4; // bytes, i.e. two Japanese characters
+
+	// a company: only its stations and convoys, and the towns where they are
+	const player_t *company = find_company( welt, wish, min_name );
+	if(  company  ) {
+		std::vector<halthandle_t> own_halts;
+		std::vector<convoihandle_t> own_convois;
+		std::vector<const stadt_t *> own_towns;
+		for(  uint i = 0;  i < halts.size();  i++  ) {
+			if(  halts[i]->get_owner() == company  ) {
+				own_halts.push_back( halts[i] );
+				const stadt_t *town = welt->find_nearest_city( halts[i]->get_basis_pos() );
+				if(  town  &&  std::find( own_towns.begin(), own_towns.end(), town ) == own_towns.end()  ) {
+					own_towns.push_back( town );
+				}
+			}
+		}
+		for(  uint i = 0;  i < convois.size();  i++  ) {
+			if(  convois[i]->get_owner() == company  ) {
+				own_convois.push_back( convois[i] );
+			}
+		}
+		if(  own_halts.empty()  &&  own_convois.empty()  ) {
+			film_t::add_note( "This company has no stations or vehicles in service, therefore the film shows the map." );
+			company = NULL;
+		}
+		else {
+			halts = own_halts;
+			convois = own_convois;
+			if(  !own_towns.empty()  ) {
+				towns = own_towns;
+			}
+		}
+	}
+	// a film to advertise: trains and stations rather than news
+	const bool promotion = company  ||  contains( wish, "PR|宣伝|紹介|プロモーション|広告|promotion|advert" );
 	std::vector<const stadt_t *> wanted_towns;
 	std::vector<halthandle_t> wanted_halts;
 	std::vector<convoihandle_t> wanted_convois;
@@ -658,15 +736,30 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	const float time = clamp( seconds / 5.0f, 4.0f, 8.0f );
 	const bool has_wish = !wanted_towns.empty()  ||  !wanted_halts.empty()  ||  !wanted_convois.empty();
 	uint town = 0, halt = 0, convoi = 0, event = 0;
-	bool closing_growth = kind == MIXED  &&  saves.size() >= 3  &&  !growth_at.empty();
+	int last_convoi = -1; // not the same convoy twice in a row
+	bool closing_growth = kind == MIXED  &&  !promotion  &&  saves.size() >= 3  &&  !growth_at.empty();
 	const float end = seconds - (closing_growth ? min( seconds * 0.3f, 12.0f ) : 0.0f);
-	if(  wanted_towns.empty()  &&  !towns.empty()  &&  !has_wish  ) {
+	if(  company  ) {
+		// the company first: its busiest station, or its best convoy
+		if(  !halts.empty()  ) {
+			w.add_shot( time, get_tile( halts[0]->get_basis_pos() ), w.get_random( 2 ) ? "zoom=0.7-1.1" : "zoom=1.2-0.8",
+				format( "film_company %s %s", get_company_name( company ), halts[0]->get_name() ) );
+			halt = 1;
+		}
+		else {
+			add_convoi( w, welt, convois[0], time, convois[0]->get_jahresgewinn() > 0 );
+			last_convoi = 0;
+		}
+	}
+	else if(  wanted_towns.empty()  &&  !towns.empty()  &&  !has_wish  ) {
 		add_town( w, towns[0], time, true );
 		town = 1;
 	}
+	// not always the same sights in the same order
+	const uint shift = w.get_random( 3 );
 	for(  uint i = 0;  w.seconds < end - 2  &&  i < max( wanted_towns.size(), max( wanted_halts.size(), wanted_convois.size() ) );  i++  ) {
 		if(  i < wanted_towns.size()  ) {
-			add_town( w, wanted_towns[i], time, wanted_towns[i] == towns[0] );
+			add_town( w, wanted_towns[i], time, wanted_towns[i] == towns[0]  &&  !company );
 		}
 		if(  i < wanted_halts.size()  &&  w.seconds < end - 2  ) {
 			add_halt( w, wanted_halts[i], time, wanted_halts[i] == halts[0] );
@@ -679,13 +772,20 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		if(  w.seconds + time >= end - 2  &&  w.seconds >= time * 3  &&  !closing_growth  &&  !towns.empty()  ) {
 			// the end is where the film started
 			const stadt_t *last = wanted_towns.empty() ? towns[0] : wanted_towns[0];
-			add_town( w, last, time, last == towns[0] );
+			add_town( w, last, time, last == towns[0]  &&  !company );
 			break;
 		}
-		switch(  round % 4  ) {
+		// for a promotion two convoys in four shots, and no news
+		switch(  promotion  &&  round % 4 == 2  ? 0 : round % 4  ) {
 			case 0:
 				if(  !convois.empty()  ) {
-					const uint i = convoi++ % min( (int)convois.size(), 8 );
+					const uint n = min( (int)convois.size(), 8 );
+					uint i = (convoi++ + shift) % n;
+					if(  (int)i == last_convoi  &&  n > 1  ) {
+						i = (i + 1) % n;
+						convoi++;
+					}
+					last_convoi = i;
 					if(  std::find( wanted_convois.begin(), wanted_convois.end(), convois[i] ) == wanted_convois.end()  ||  convoi > convois.size()  ) {
 						add_convoi( w, welt, convois[i], time, i == 0  &&  convois[0]->get_jahresgewinn() > 0 );
 					}
@@ -693,8 +793,11 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 				break;
 			case 1:
 				if(  halt < halts.size()  &&  halt < 8  ) {
-					if(  std::find( wanted_halts.begin(), wanted_halts.end(), halts[halt] ) == wanted_halts.end()  ) {
-						add_halt( w, halts[halt], time, halt == 0 );
+					// the busiest one keeps its place, the others in another order each time
+					const uint others = max( 1, min( (int)halts.size(), 8 ) - 1 );
+					const uint h = halt == 0 ? 0 : 1 + (halt - 1 + shift) % others;
+					if(  h < halts.size()  &&  std::find( wanted_halts.begin(), wanted_halts.end(), halts[h] ) == wanted_halts.end()  ) {
+						add_halt( w, halts[h], time, h == 0  &&  !company );
 					}
 					halt++;
 				}
@@ -707,9 +810,9 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			case 3:
 				if(  !towns.empty()  ) {
 					// a map without traffic only has towns
-					const stadt_t *next = towns[town++ % min( (int)towns.size(), 10 )];
+					const stadt_t *next = towns[(town++ + (company ? 0 : shift)) % min( (int)towns.size(), 10 )];
 					if(  std::find( wanted_towns.begin(), wanted_towns.end(), next ) == wanted_towns.end()  ||  town > towns.size()  ||  (convois.empty()  &&  halts.empty())  ) {
-						add_town( w, next, time, next == towns[0] );
+						add_town( w, next, time, next == towns[0]  &&  !company );
 					}
 				}
 				break;
@@ -762,13 +865,19 @@ static std::string ask_ai( karte_t *welt, const film_plan_t::request_t &request,
 		std::string answer;
 		if(  !film_t::write_file( prompt_file, prompt )  ||  !film_t::run_helper( args, log_file )  ||  !film_t::read_file( answer_file, answer )  ) {
 			film_t::read_file( log_file, log );
-			if(  log.find( "NO_AI" ) != std::string::npos  ) {
+			if(  log.compare( 0, 9, "NO_HELPER" ) == 0  ) {
+				film_t::add_note( "film_helper.ps1 was not found in the folder of the game, therefore the game wrote the script itself." );
+			}
+			else if(  log.find( "NO_AI" ) != std::string::npos  ) {
 				film_t::add_note( "No AI was found, therefore the game wrote the script itself." );
 			}
 			else {
 				film_t::add_note( "The AI did not answer, therefore the game wrote the script itself." );
 				if(  !log.empty()  ) {
-					film_t::add_note( log.substr( 0, 200 ).c_str() );
+					film_t::add_note( log.substr( 0, 300 ).c_str() );
+				}
+				else {
+					film_t::add_note( "There was no error message. Is Claude Code signed in? Run claude once in a command prompt." );
 				}
 			}
 			break;

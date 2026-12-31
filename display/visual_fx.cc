@@ -1875,6 +1875,12 @@ static int light_stamp_raster = -1;
 // brightness of the artificial light for each pixel of the ground, this frame and the last one
 static std::vector<uint8> light_map[2];
 static int current_light_map = 0;
+// Head lights are put on after the objects of each tile, since slopes, bridges and elevated ways are drawn with the
+// objects and would cover them: their brightness (this frame and the last one), the height of the vehicle and
+// whether a pixel got its light already in this frame.
+static std::vector<uint8> beam_map[2];
+static std::vector<uint8> beam_height;
+static std::vector<uint8> beam_done;
 static float lamp_level = 0.0f;
 // factor (8.8 fixed point) for the ground in full light, and what is added to it
 static int light_factor[3];
@@ -1937,19 +1943,38 @@ static void build_light_stamps()
 }
 
 
-static void add_light(const light_stamp_t &s, int px, int py, const clip_dimension &clip)
+/// @param height for head lights the height of the vehicle (+64, and 128 if it is on a slope), or -1 for lamps on the ground
+static void add_light(const light_stamp_t &s, int px, int py, const clip_dimension &clip, int height = -1)
 {
 	const int x0 = max( px + s.x, clip.x ), x1 = min( px + s.x + s.w, clip.xx );
 	const int y0 = max( py + s.y, clip.y ), y1 = min( py + s.y + s.h, clip.yy );
+	std::vector<uint8> &map = height < 0 ? light_map[current_light_map] : beam_map[current_light_map];
 	for(  int y = y0;  y < y1;  y++  ) {
 		const uint8 *src = &s.a[(size_t)(y - py - s.y) * s.w] - (px + s.x);
-		uint8 *dest = &light_map[current_light_map][(size_t)y * canvas_w];
+		uint8 *dest = &map[(size_t)y * canvas_w];
+		uint8 *h = height < 0 ? NULL : &beam_height[(size_t)y * canvas_w];
 		for(  int x = x0;  x < x1;  x++  ) {
 			// overlapping lights add up, but are never brighter than full light
 			dest[x] = (uint8)(dest[x] + ((255 - dest[x]) * src[x]) / 255);
+			if(  h  &&  src[x] > 0  ) {
+				h[x] = (uint8)height;
+			}
 		}
 	}
 }
+
+
+/// makes a pixel brighter by the artificial light of the given level (0..255)
+static inline PIXVAL lit_pixel(PIXVAL p, int level, int dither, int red_shift, int green_max, bool green6)
+{
+	const int r = (p >> red_shift) & 0x1F, g = (p >> 5) & green_max, b = p & 0x1F;
+	const int nr = (r * (256 * 255 + light_factor[0] * level) + light_base[0] * level + dither * 255) / (256 * 255);
+	const int ng = (g * (256 * 255 + light_factor[1] * level) + light_base[1] * level * (green6 ? 2 : 1) + dither * 255) / (256 * 255);
+	const int nb = (b * (256 * 255 + light_factor[2] * level) + light_base[2] * level + dither * 255) / (256 * 255);
+	return (PIXVAL)((min( nr, 31 ) << red_shift) | (min( ng, green_max ) << 5) | min( nb, 31 ));
+}
+
+static const uint8 bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
 
 
 /// @returns true if there is a street lamp on this tile; its position is relative to the image of the tile
@@ -2196,6 +2221,58 @@ static bool get_vehicle_light(const obj_t *obj, int xpos, int ypos, vehicle_ligh
 }
 
 
+/// true for grounds, which are drawn together with the objects (and so after display_lights())
+static bool beams_after_objects(const grund_t *gr)
+{
+	return gr->get_flag( grund_t::draw_as_obj )  ||  gr->ist_bruecke()  ||  !gr->ist_karten_boden();
+}
+
+
+/**
+ * Puts the head lights on one tile: in its diamond (up to one step higher for slopes and ramps) and only the light of
+ * vehicles at about the same height. Each pixel gets its light only once in a frame.
+ */
+static void apply_beams(const grund_t *gr, int xpos, int yypos, const clip_dimension &clip  CLIP_NUM_DEF)
+{
+	const std::vector<uint8> &beams = beam_map[current_light_map];
+	const bool green6 = display_get_green_bits() == 6;
+	const int red_shift = green6 ? 11 : 10;
+	const int green_max = green6 ? 63 : 31;
+	const int step = tile_raster_scale_y( TILE_HEIGHT_STEP, raster );
+	const bool raised = gr->get_grund_hang() != slope_t::flat  ||  gr->get_weg_hang() != slope_t::flat;
+	const int mid = yypos + (raster * 3) / 4;
+	const int top = yypos + raster / 2 - (raised ? 2 * step : 0);
+	const int x0 = max( xpos, clip.x ), x1 = min( xpos + raster, clip.xx );
+	const int y0 = max( top, clip.y ), y1 = min( yypos + raster, clip.yy );
+	const int height = gr->get_hoehe() + 64;
+	bool lit = false;
+	for(  int y = y0;  y < y1;  y++  ) {
+		const size_t row = (size_t)y * canvas_w;
+		const int dy = abs( 2 * (y - mid) );
+		const int dy_up = abs( 2 * (y - (mid - 2 * step)) );
+		for(  int x = x0;  x < x1;  x++  ) {
+			const int level = beams[row + x];
+			// the same height; from or onto a slope also one level up or down (but not from a bridge onto the ground below)
+			const int h = beam_height[row + x];
+			if(  level < 3  ||  beam_done[row + x]  ||  abs( (h & 127) - height ) > ((raised  ||  (h & 128)) ? 1 : 0)  ) {
+				continue;
+			}
+			const int dx = abs( 2 * (x - xpos) + 1 - raster );
+			const bool inside = dx + dy <= raster  ||  (raised  &&  (dx + dy_up <= raster  ||  (dx <= raster  &&  y < mid  &&  y > mid - 2 * step)));
+			if(  !inside  ) {
+				continue;
+			}
+			canvas[row + x] = lit_pixel( canvas[row + x], level, bayer[y & 3][x & 3] * 16, red_shift, green_max, green6 );
+			beam_done[row + x] = 1;
+			lit = true;
+		}
+	}
+	if(  lit  ) {
+		mark_rect_dirty_clip( x0, y0, x1 - 1, y1 - 1  CLIP_NUM_PAR );
+	}
+}
+
+
 void visual_fx_t::display_lights(karte_t *welt, scr_coord_val lt_x, scr_coord_val w, sint16 y_min, sint16 y_max  CLIP_NUM_DEF)
 {
 	clip_dimension clip = display_get_clip_wh( CLIP_NUM_VAR );
@@ -2208,8 +2285,12 @@ void visual_fx_t::display_lights(karte_t *welt, scr_coord_val lt_x, scr_coord_va
 	}
 	std::vector<uint8> &map = light_map[current_light_map];
 	const std::vector<uint8> &last = light_map[current_light_map ^ 1];
+	std::vector<uint8> &beams = beam_map[current_light_map];
+	const std::vector<uint8> &last_beams = beam_map[current_light_map ^ 1];
 	for(  int y = clip.y;  y < clip.yy;  y++  ) {
 		memset( &map[(size_t)y * canvas_w + clip.x], 0, clip.xx - clip.x );
+		memset( &beams[(size_t)y * canvas_w + clip.x], 0, clip.xx - clip.x );
+		memset( &beam_done[(size_t)y * canvas_w + clip.x], 0, clip.xx - clip.x );
 	}
 
 	const viewport_t *viewport = welt->get_viewport();
@@ -2225,28 +2306,56 @@ void visual_fx_t::display_lights(karte_t *welt, scr_coord_val lt_x, scr_coord_va
 				continue;
 			}
 			const koord k( ((y + x) >> 1) + i_off, ((y - x) >> 1) + j_off );
-			const grund_t *gr = welt->lookup_kartenboden( k );
-			if(  gr == NULL  ||  !gr->hat_wege()  ||  gr->ist_tunnel()  ) {
+			const planquadrat_t *plan = welt->access( k );
+			if(  plan == NULL  ) {
 				continue;
 			}
-			const int yypos = ypos - tile_raster_scale_y( gr->get_hoehe() * TILE_HEIGHT_STEP, raster );
-			if(  yypos - 2 * raster >= clip.yy  ||  yypos + 3 * raster <= clip.y  ) {
-				continue;
-			}
-			int lx, ly;
-			if(  get_street_lamp( gr, lx, ly )  ) {
-				add_light( light_stamps[STAMP_LAMP], xpos + lx, yypos + ly, clip );
-			}
-			for(  uint8 i = 0;  i < gr->get_top();  i++  ) {
-				vehicle_light_t l;
-				if(  get_vehicle_light( gr->obj_bei( i ), xpos, yypos, l )  &&  l.head  ) {
-					add_light( light_stamps[(l.rail ? STAMP_RAIL : STAMP_ROAD) + (l.dy + 1) * 3 + l.dx + 1], l.front_x, l.front_y, clip );
+			// the ground and bridges or elevated ways above it
+			for(  uint n = 0;  n < plan->get_boden_count();  n++  ) {
+				const grund_t *gr = plan->get_boden_bei( n );
+				if(  !gr->hat_wege()  ||  gr->ist_tunnel()  ) {
+					continue;
+				}
+				const int yypos = ypos - tile_raster_scale_y( gr->get_hoehe() * TILE_HEIGHT_STEP, raster );
+				if(  yypos - 2 * raster >= clip.yy  ||  yypos + 3 * raster <= clip.y  ) {
+					continue;
+				}
+				int lx, ly;
+				if(  n == 0  &&  get_street_lamp( gr, lx, ly )  ) {
+					add_light( light_stamps[STAMP_LAMP], xpos + lx, yypos + ly, clip );
+				}
+				for(  uint8 i = 0;  i < gr->get_top();  i++  ) {
+					vehicle_light_t l;
+					if(  get_vehicle_light( gr->obj_bei( i ), xpos, yypos, l )  &&  l.head  ) {
+						const bool sloped = gr->get_grund_hang() != slope_t::flat  ||  gr->get_weg_hang() != slope_t::flat;
+						add_light( light_stamps[(l.rail ? STAMP_RAIL : STAMP_ROAD) + (l.dy + 1) * 3 + l.dx + 1], l.front_x, l.front_y, clip,
+							max( 0, min( 127, gr->get_hoehe() + 64 ) ) | (sloped ? 128 : 0) );
+					}
 				}
 			}
 		}
 	}
 
-	static const uint8 bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+	// head lights on the ground, which is already drawn (the rest follows in display_lamps())
+	for(  int y = y_min - 12;  y < y_max + 12;  y++  ) {
+		const int ypos = y * (raster / 4) + viewport->get_y_off();
+		for(  int x = -6 - ((y + dpy_width) & 1);  x * (raster / 2) + viewport->get_x_off() < lt_x + w + 3 * raster;  x += 2  ) {
+			const int xpos = x * (raster / 2) + viewport->get_x_off();
+			if(  xpos + raster <= lt_x  ) {
+				continue;
+			}
+			const grund_t *gr = welt->lookup_kartenboden( koord( ((y + x) >> 1) + i_off, ((y - x) >> 1) + j_off ) );
+			if(  gr == NULL  ||  beams_after_objects( gr )  ) {
+				continue;
+			}
+			const int yypos = ypos - tile_raster_scale_y( gr->get_hoehe() * TILE_HEIGHT_STEP, raster );
+			if(  yypos - raster >= clip.yy  ||  yypos + raster <= clip.y  ) {
+				continue;
+			}
+			apply_beams( gr, xpos, yypos, clip  CLIP_NUM_PAR );
+		}
+	}
+
 	const bool green6 = display_get_green_bits() == 6;
 	const int red_shift = green6 ? 11 : 10;
 	const int green_max = green6 ? 63 : 31;
@@ -2259,18 +2368,12 @@ void visual_fx_t::display_lights(karte_t *welt, scr_coord_val lt_x, scr_coord_va
 			for(  int row = y;  row < y_end;  row++  ) {
 				const uint8 *m = &map[(size_t)row * canvas_w];
 				changed |= memcmp( m + x, &last[(size_t)row * canvas_w + x], x_end - x ) != 0;
+				changed |= memcmp( &beams[(size_t)row * canvas_w + x], &last_beams[(size_t)row * canvas_w + x], x_end - x ) != 0;
 				PIXVAL *p = canvas + (size_t)row * canvas_w;
 				for(  int col = x;  col < x_end;  col++  ) {
-					if(  m[col] < 3  ) {
-						continue;
+					if(  m[col] >= 3  ) {
+						p[col] = lit_pixel( p[col], m[col], bayer[row & 3][col & 3] * 16, red_shift, green_max, green6 );
 					}
-					const int level = m[col];
-					const int dither = bayer[row & 3][col & 3] * 16;
-					const int r = (p[col] >> red_shift) & 0x1F, g = (p[col] >> 5) & green_max, b = p[col] & 0x1F;
-					const int nr = (r * (256 * 255 + light_factor[0] * level) + light_base[0] * level + dither * 255) / (256 * 255);
-					const int ng = (g * (256 * 255 + light_factor[1] * level) + light_base[1] * level * (green6 ? 2 : 1) + dither * 255) / (256 * 255);
-					const int nb = (b * (256 * 255 + light_factor[2] * level) + light_base[2] * level + dither * 255) / (256 * 255);
-					p[col] = (PIXVAL)((min( nr, 31 ) << red_shift) | (min( ng, green_max ) << 5) | min( nb, 31 ));
 				}
 			}
 			if(  changed  ) {
@@ -2305,7 +2408,7 @@ static void display_lamp(int x, int y, uint32 color, int size, float strength, c
 void visual_fx_t::display_lamps(const planquadrat_t *plan, scr_coord_val xpos, scr_coord_val ypos  CLIP_NUM_DEF)
 {
 	const grund_t *ground = plan->get_kartenboden();
-	if(  plan->get_boden_count() == 1  &&  !ground->hat_wege()  ) {
+	if(  plan->get_boden_count() == 1  &&  !ground->hat_wege()  &&  !beams_after_objects( ground )  ) {
 		return;
 	}
 	clip_dimension clip = display_get_clip_wh( CLIP_NUM_VAR );
@@ -2323,6 +2426,11 @@ void visual_fx_t::display_lamps(const planquadrat_t *plan, scr_coord_val xpos, s
 			continue;
 		}
 		const int yypos = ypos - tile_raster_scale_y( (gr->get_hoehe() - ground->get_hoehe()) * TILE_HEIGHT_STEP, raster );
+
+		// the head lights on a tile drawn with the objects, now that its slope, bridge or elevated way is drawn
+		if(  n > 0  ||  beams_after_objects( gr )  ) {
+			apply_beams( gr, xpos, yypos, clip  CLIP_NUM_PAR );
+		}
 		for(  uint8 i = 0;  i < gr->get_top();  i++  ) {
 			vehicle_light_t l;
 			if(  !get_vehicle_light( gr->obj_bei( i ), xpos, yypos, l )  ) {
@@ -3119,6 +3227,10 @@ bool visual_fx_t::begin_frame(karte_t *welt)
 		if(  light_map[0].size() != pixels  ) {
 			light_map[0].assign( pixels, 0 );
 			light_map[1].assign( pixels, 0 );
+			beam_map[0].assign( pixels, 0 );
+			beam_map[1].assign( pixels, 0 );
+			beam_height.assign( pixels, 0 );
+			beam_done.assign( pixels, 0 );
 		}
 		current_light_map ^= 1;
 		// full light nearly restores the colours of the day, but warmer
