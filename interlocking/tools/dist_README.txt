@@ -14,8 +14,9 @@ TID_simutrans（Simutrans OTRP v64.3.1 ベース） Windows 64bit 版
 3. pak_text フォルダの ja_tid.tab と en_tid.tab を、遊ぶ pak のフォルダの中の text フォルダ
    （例: pak128.japan\text\）に置く。ゲームが自動で読み込み、グラフィック・動画の画面の文が日本語になる。
    ja.tab を書き換える必要はない。新しい版にするときは上書きする。
-   ※ Simutrans の本体の text フォルダ（ja.tab がある所）には置かないこと。そこに置いた .tab は
-     言語の 1 つとして読まれてしまう。
+   ※ exe と同じフォルダにある text フォルダ（readme_citylist.txt や translate_users.txt がある所）は
+     本体の text フォルダなので違う。pak のフォルダ（.pak ファイルがたくさんある所）の中の text に置く。
+     本体の text フォルダに置いた .tab は言語の 1 つとして読まれてしまい、訳は効かない。
    ※ ランチャーで遊ぶ場合、pak のフォルダはサーバーと同じ中身にそろえられ、自分で置いたファイルは
      消える。サーバーの管理者が、サーバーの pak の text フォルダに置いて配る。
 4. 動画を撮るなら film_helper.ps1 も exe と同じフォルダに置き、ffmpeg.exe も同じフォルダに置く

@@ -16,6 +16,8 @@ TID_simutrans 追加ファイル（ランチャーでは配れないもの）
 ja_tid.tab と en_tid.tab を置いて、pak を公開し直してください。友人が同期すると届き、ゲームが自動で読み込みます。
 ja.tab を書き換える必要はありません。Simutrans 本体の text フォルダ（ja.tab がある所）には置かないでください
 （そこに置いた .tab は言語の 1 つとして読まれます）。
+exe と同じフォルダにある text フォルダ（readme_citylist.txt や translate_users.txt がある所）が本体の text フォルダです。
+pak のフォルダ（.pak ファイルがたくさんある所）の中の text に置きます。
 
 ■ 置く場所（film_helper.ps1・il_cli.py）
 ランチャーが本体を入れたフォルダ（sim-WinGDI-OTRP-TID.exe がある所）に、そのまま置きます。
