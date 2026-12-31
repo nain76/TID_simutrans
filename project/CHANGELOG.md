@@ -80,7 +80,7 @@
 
 | 日付 | 内容 | コミット |
 |---|---|---|
-| 2026-12-31 | ランチャーで配れないファイル（スクリプト）だけの zip を作る `interlocking/tools/make_extras.sh`（`film_helper.ps1`・`il_cli.py`・置き場所と ffmpeg の入れ方の説明） | （このコミット） |
+| 2026-12-31 | ランチャーで配れないファイル（スクリプト）だけの zip を作る `interlocking/tools/make_extras.sh`（`film_helper.ps1`・`il_cli.py`・置き場所と ffmpeg の入れ方の説明） | `8548cce36` |
 | 2026-12-31 | Simutrans を入れていない人にも渡せる「すぐに遊べるセット」の zip を作る `interlocking/tools/make_portable.sh`（exe・ゲームのデータ・pak64・盤・説明 `README_TID.txt`） | `a5f663290` |
 | 2026-12-31 | 配布 zip の訳を「追記用」に：このブランチで足した文だけの `text/ja_tid_add.tab`・`en_tid_add.tab` を入れ、ja.tab そのものは入れない（置き換えるとほかの画面の訳がなくなるため）。`interlocking/tools/tab_additions.py` で作る | `bb018183b` |
 | 2026-12-29 | 4 機能の案内（`project/` の README・CHANGELOG・REQUESTS・graphics.md、`CLAUDE.md`）を作る。全テストを 1 本で流す `interlocking/tests/run_all.sh`、配布用 zip を作る `interlocking/tools/make_zip.sh` を足す | `746ebc356` |
