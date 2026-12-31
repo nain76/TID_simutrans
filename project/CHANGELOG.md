@@ -80,6 +80,7 @@
 
 | 日付 | 内容 | コミット |
 |---|---|---|
+| 2026-12-31 | 追加の訳を「ja.tab に貼り付け」から「pak の text フォルダに置く」`ja_tid.tab` に変更（ゲームが自動で読み込む。ja.tab の編集は不要）。前の `text/ja_tid_add.tab` は本体の text フォルダに置くと言語の 1 つとして読まれてしまうため廃止。ランチャーではサーバーの pak に置いて配る | （このコミット） |
 | 2026-12-31 | ランチャーで配れないファイル（スクリプト）だけの zip を作る `interlocking/tools/make_extras.sh`（`film_helper.ps1`・`il_cli.py`・置き場所と ffmpeg の入れ方の説明） | `8548cce36` |
 | 2026-12-31 | Simutrans を入れていない人にも渡せる「すぐに遊べるセット」の zip を作る `interlocking/tools/make_portable.sh`（exe・ゲームのデータ・pak64・盤・説明 `README_TID.txt`） | `a5f663290` |
 | 2026-12-31 | 配布 zip の訳を「追記用」に：このブランチで足した文だけの `text/ja_tid_add.tab`・`en_tid_add.tab` を入れ、ja.tab そのものは入れない（置き換えるとほかの画面の訳がなくなるため）。`interlocking/tools/tab_additions.py` で作る | `bb018183b` |

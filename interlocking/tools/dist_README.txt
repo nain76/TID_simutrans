@@ -11,12 +11,13 @@ TID_simutrans（Simutrans OTRP v64.3.1 ベース） Windows 64bit 版
 ■ 入れ方
 1. sim-WinGDI-OTRP-TID.exe を Simutrans のフォルダ（今の exe と同じ所）に置く。
 2. interlocking_panel フォルダを、同じく Simutrans のフォルダに置く。
-3. text フォルダの ja_tid_add.tab の中身を、Simutrans の text フォルダにある ja.tab の
-   いちばん最後に貼り付けて保存する（文字コードは UTF-8 のまま）。グラフィック・動画の画面の文が
-   日本語になる。ja.tab は上書きしないこと（ほかの画面の訳がなくなる）。元のファイルは念のため控えておく。
-   英語で遊ぶときは en_tid_add.tab を en.tab の最後に同じように足す。
-   新しい版に入れ替えるときは、新しい ja_tid_add.tab をまた最後に足せばよい（同じ文は後ろの訳が使われる）。
-   気になるなら、前に足した部分（先頭が「# TID_simutrans」の行から下）を消してから足す。
+3. pak_text フォルダの ja_tid.tab と en_tid.tab を、遊ぶ pak のフォルダの中の text フォルダ
+   （例: pak128.japan\text\）に置く。ゲームが自動で読み込み、グラフィック・動画の画面の文が日本語になる。
+   ja.tab を書き換える必要はない。新しい版にするときは上書きする。
+   ※ Simutrans の本体の text フォルダ（ja.tab がある所）には置かないこと。そこに置いた .tab は
+     言語の 1 つとして読まれてしまう。
+   ※ ランチャーで遊ぶ場合、pak のフォルダはサーバーと同じ中身にそろえられ、自分で置いたファイルは
+     消える。サーバーの管理者が、サーバーの pak の text フォルダに置いて配る。
 4. 動画を撮るなら film_helper.ps1 も exe と同じフォルダに置き、ffmpeg.exe も同じフォルダに置く
    （ffmpeg は https://ffmpeg.org/download.html から）。
 

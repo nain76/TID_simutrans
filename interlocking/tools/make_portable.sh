@@ -26,6 +26,8 @@ fi
 T=$(mktemp -d)
 unzip -q "$PAKZIP" -d "$T"
 cp -r "$T/simutrans/pak" "$D/pak"
+python3 interlocking/tools/tab_additions.py "${OTRP_TAG:-otrp-v64_3_1}" ja "$D/pak/text/ja_tid.tab"
+python3 interlocking/tools/tab_additions.py "${OTRP_TAG:-otrp-v64_3_1}" en "$D/pak/text/en_tid.tab"
 rm -rf "$T"
 sed "s/@COMMIT@/$H/" interlocking/tools/portable_README.txt > "$D/README_TID.txt"
 (cd "$OUT" && zip -qr "$N.zip" "$N")
