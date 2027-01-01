@@ -1597,6 +1597,32 @@ film_convoy %s %s
 %s, on the way from %s.
 film_company %s %s
 Welcome to %s. We start at %s.
+film_w_length %s
+length: %s s
+film_w_kind %s
+kind: %s
+film_w_mood %s
+mood: %s
+film_w_company %s
+company: %s
+film_w_promotion
+promotion (no news or growth, more trains and stations)
+film_w_type %s
+vehicles: %s
+film_w_names %s
+names: %s
+film_w_focus %s
+more of: %s
+film_w_camera %s
+camera: %s
+film_w_tempo %s
+tempo: %s
+film_found %s
+Understood from the wish: %s
+film_found_nothing
+No known words were found in the wish, therefore the film was made as usual (see documentation/film.md for the words).
+film_overview %s %s
+This map has %s towns, and %s vehicles are running.
 film_from_to %s %s
 %s to %s
 film_journey %s

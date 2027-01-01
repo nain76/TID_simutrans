@@ -290,6 +290,25 @@ static size_t find_words( const std::string &text, const char *words )
 }
 
 
+/// the word of the list, which comes first in the text, or ""
+static std::string find_word( const std::string &text, const char *words )
+{
+	const std::string list = words;
+	size_t first = std::string::npos;
+	std::string word;
+	for(  size_t pos = 0;  pos <= list.size();  ) {
+		const size_t end = std::min( list.find( '|', pos ), list.size() );
+		const size_t at = text.find( list.substr( pos, end - pos ) );
+		if(  at < first  &&  end > pos  ) {
+			first = at;
+			word = list.substr( pos, end - pos );
+		}
+		pos = end + 1;
+	}
+	return word;
+}
+
+
 static bool contains( const std::string &text, const char *words )
 {
 	return find_words( text, words ) != std::string::npos;
@@ -396,8 +415,29 @@ private:
 public:
 	std::string script;
 	float seconds;
+	float zoom_factor; ///< from the wish: wide (below 1) or close (above 1)
 
-	writer_t( const film_plan_t::request_t &r ) : request( r ), count( 0 ), seconds( 0 ) {}
+	writer_t( const film_plan_t::request_t &r ) : request( r ), count( 0 ), seconds( 0 ), zoom_factor( 1 ) {}
+
+	/// "zoom=0.8-1.2" times the zoom factor
+	std::string scale_zoom( const std::string &settings ) const
+	{
+		const size_t pos = settings.find( "zoom=" );
+		if(  zoom_factor == 1.0f  ||  pos == std::string::npos  ) {
+			return settings;
+		}
+		const size_t end = std::min( settings.find( ' ', pos ), settings.size() );
+		const std::string old = settings.substr( pos + 5, end - pos - 5 );
+		std::string zoom;
+		for(  size_t i = 0;  i < old.size();  ) {
+			const size_t dash = std::min( old.find( '-', i ), old.size() );
+			char buf[32];
+			sprintf( buf, "%.2f", clamp( atof( old.substr( i, dash - i ).c_str() ) * zoom_factor, 0.25, 4.0 ) );
+			zoom += (zoom.empty() ? "" : "-") + std::string( buf );
+			i = dash + 1;
+		}
+		return settings.substr( 0, pos + 5 ) + zoom + settings.substr( end );
+	}
 
 	uint get_random( uint n ) const { return n > 1 ? rand() % n : 0; }
 
@@ -409,7 +449,7 @@ public:
 	{
 		char buf[128];
 		sprintf( buf, "shot seconds=%.1f at=\"", time );
-		script += buf + at + "\" " + settings;
+		script += buf + at + "\" " + scale_zoom( settings );
 		if(  settings.find( "scene=" ) == std::string::npos  ) {
 			script += " scene=@";
 			count++;
@@ -556,21 +596,60 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	const std::string &wish = request.wish;
 	writer_t w( request );
 	int seconds = find_seconds( wish );
-	if(  seconds < 5  ) {
-		seconds = request.seconds;
+
+	// names in the wish are not keywords: "夕陽丘駅" is no sunset, "XX電車" asks for no trains
+	const uint min_name = 4; // bytes, i.e. two Japanese characters
+	const player_t *company = find_company( welt, wish, min_name );
+	std::string rest = wish;
+	{
+		std::vector<std::string> names;
+		if(  company  ) {
+			names.push_back( company->get_name() );
+			names.push_back( get_company_name( company ) );
+		}
+		FOR( vector_tpl<halthandle_t>, const halt, haltestelle_t::get_alle_haltestellen() ) {
+			names.push_back( halt->get_name() );
+		}
+		FOR( weighted_vector_tpl<stadt_t *>, const town, welt->get_cities() ) {
+			names.push_back( town->get_name() );
+		}
+		// the longest first, so that a part of a name stays no keyword
+		std::sort( names.begin(), names.end(), []( const std::string &a, const std::string &b ) { return a.size() > b.size(); } );
+		for(  uint i = 0;  i < names.size();  i++  ) {
+			for(  size_t pos;  names[i].size() >= min_name  &&  (pos = rest.find( names[i] )) != std::string::npos;  ) {
+				rest.replace( pos, names[i].size(), " " );
+			}
+		}
 	}
 
-	// what kind of film?
+	// what was understood, shown to the user afterwards
+	std::vector<std::string> found;
+	if(  seconds >= 5  ) {
+		found.push_back( format( "film_w_length %s", get_number( seconds ) ) );
+	}
+	else {
+		seconds = request.seconds;
+	}
+	static const char *kind_names[MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey" };
+
+	// what kind of film? (the kind chosen in the window wins)
 	int kind = request.kind;
 	if(  kind == MIXED  ) {
-		if(  contains( wish, "タイムラプス|発展|移り変わり|time lapse|timelapse|growth" )  &&  !request.saves.empty()  ) {
-			kind = GROWTH;
+		static const char *kind_words[MAX_KINDS] = { "",
+			"マップ紹介|マップを紹介|全体を紹介|街を紹介|街めぐり|案内|map tour|overview",
+			"ハイライト|できごと|出来事|ニュース|開業|highlight|news",
+			"タイムラプス|発展|移り変わり|成長|変化|time lapse|timelapse|growth",
+			"前面展望|始発|終点|車窓|乗って|乗車|追いかけ|追跡|journey" };
+		size_t first = std::string::npos;
+		for(  int k = MAP;  k < MAX_KINDS;  k++  ) {
+			const size_t pos = find_words( rest, kind_words[k] );
+			if(  pos < first  ) {
+				first = pos;
+				kind = k;
+			}
 		}
-		else if(  contains( wish, "前面展望|始発|終点|車窓|乗って|journey" )  ) {
-			kind = JOURNEY;
-		}
-		else if(  contains( wish, "ハイライト|できごと|出来事|ニュース|highlight|news" )  ) {
-			kind = EVENTS;
+		if(  kind != MIXED  ) {
+			found.push_back( format( "film_w_kind %s", translator::translate( kind_names[kind] ) ) + " (" + find_word( rest, kind_words[kind] ) + ")" );
 		}
 	}
 
@@ -583,13 +662,24 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	// in the order of the wish
 	std::vector<std::pair<size_t, const char *> > wanted_moods;
 	for(  uint i = 0;  i < lengthof(moods);  i++  ) {
-		const size_t pos = find_words( wish, moods[i].words );
+		const size_t pos = find_words( rest, moods[i].words );
 		if(  pos != std::string::npos  ) {
 			wanted_moods.push_back( std::make_pair( pos, moods[i].id ) );
 		}
 	}
 	std::stable_sort( wanted_moods.begin(), wanted_moods.end() );
-	if(  wanted_moods.size() == 1  &&  contains( wish, "最後|ラスト|締め|finally" )  ) {
+	if(  !wanted_moods.empty()  ) {
+		std::string list;
+		for(  uint i = 0;  i < wanted_moods.size();  i++  ) {
+			for(  uint j = 0;  j < lengthof(moods);  j++  ) {
+				if(  moods[j].id == wanted_moods[i].second  ) {
+					list += (i ? ", " : "") + find_word( rest, moods[j].words );
+				}
+			}
+		}
+		found.push_back( format( "film_w_mood %s", list ) );
+	}
+	if(  wanted_moods.size() == 1  &&  contains( rest, "最後|ラスト|締め|finally" )  ) {
 		// only the end is told
 		w.add_scene( "day" );
 		w.add_scene( wanted_moods[0].second == std::string( "sunset" ) ? "mist" : "sunset" );
@@ -611,10 +701,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	std::vector<const stadt_t *> towns = get_towns( welt );
 	std::vector<halthandle_t> halts = get_halts();
 	std::vector<convoihandle_t> convois = get_convois( welt );
-	const uint min_name = 4; // bytes, i.e. two Japanese characters
-
 	// a company: only its stations and convoys, and the towns where they are
-	const player_t *company = find_company( welt, wish, min_name );
 	if(  company  ) {
 		std::vector<halthandle_t> own_halts;
 		std::vector<convoihandle_t> own_convois;
@@ -646,18 +733,26 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		}
 	}
 	// a film to advertise: trains and stations rather than news
-	const bool promotion = company  ||  contains( wish, "PR|宣伝|紹介|プロモーション|広告|promotion|advert" );
+	const bool promotion = company  ||  (kind != MAP  &&  contains( rest, "PR|ＰＲ|宣伝|紹介|プロモーション|広告|promotion|advert" ));
+	if(  company  ) {
+		found.push_back( format( "film_w_company %s", get_company_name( company ) ) );
+	}
+	if(  promotion  ) {
+		found.push_back( format( "film_w_promotion" ) );
+	}
 	std::vector<const stadt_t *> wanted_towns;
 	std::vector<halthandle_t> wanted_halts;
 	std::vector<convoihandle_t> wanted_convois;
-	for(  uint i = 0;  i < halts.size();  i++  ) {
-		const std::string name = halts[i]->get_name();
-		if(  name.size() >= min_name  &&  wish.find( name ) != std::string::npos  ) {
-			wanted_halts.push_back( halts[i] );
+	// any station and town by its name, also a quiet one
+	FOR( vector_tpl<halthandle_t>, const halt, haltestelle_t::get_alle_haltestellen() ) {
+		const std::string name = halt->get_name();
+		if(  name.size() >= min_name  &&  wish.find( name ) != std::string::npos  &&  wanted_halts.size() < 8  ) {
+			wanted_halts.push_back( halt );
 		}
 	}
-	for(  uint i = 0;  i < towns.size();  i++  ) {
-		const std::string name = towns[i]->get_name();
+	const std::vector<const stadt_t *> all_towns = get_towns( welt );
+	for(  uint i = 0;  i < all_towns.size();  i++  ) {
+		const std::string name = all_towns[i]->get_name();
 		size_t pos = name.size() >= min_name ? wish.find( name ) : std::string::npos;
 		// "Foo" in "Foo central station" is only the station
 		for(  uint j = 0;  pos != std::string::npos  &&  j < wanted_halts.size();  j++  ) {
@@ -668,8 +763,8 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 				j = (uint)-1;
 			}
 		}
-		if(  pos != std::string::npos  ) {
-			wanted_towns.push_back( towns[i] );
+		if(  pos != std::string::npos  &&  wanted_towns.size() < 8  ) {
+			wanted_towns.push_back( all_towns[i] );
 		}
 	}
 	const struct { const char *type, *words; } types[] = {
@@ -683,19 +778,104 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			wanted_convois.push_back( convois[i] );
 		}
 	}
-	if(  wanted_convois.empty()  ) {
-		for(  uint t = 0;  t < lengthof(types);  t++  ) {
-			for(  uint i = 0;  contains( wish, types[t].words )  &&  i < convois.size();  i++  ) {
+	// only these kinds of vehicles, if the wish names some and there are such
+	std::string type_words;
+	std::vector<convoihandle_t> of_type;
+	for(  uint t = 0;  t < lengthof(types);  t++  ) {
+		const std::string word = find_word( rest, types[t].words );
+		if(  !word.empty()  ) {
+			type_words += (type_words.empty() ? "" : ", ") + word;
+			for(  uint i = 0;  i < convois.size();  i++  ) {
 				if(  strcmp( get_type( convois[i] ), types[t].type ) == 0  ) {
-					wanted_convois.push_back( convois[i] );
-					break;
+					of_type.push_back( convois[i] );
 				}
 			}
 		}
 	}
+	if(  !type_words.empty()  ) {
+		if(  !of_type.empty()  ) {
+			std::stable_sort( of_type.begin(), of_type.end(), compare_convoi );
+			convois = of_type;
+			found.push_back( format( "film_w_type %s", type_words ) );
+		}
+		else {
+			film_t::add_note( "There are no such vehicles in service, therefore the film shows all." );
+		}
+	}
+
+	// the names, which were found
+	std::string names;
+	for(  uint i = 0;  i < wanted_towns.size();  i++  ) {
+		names += (names.empty() ? "" : ", ") + std::string( wanted_towns[i]->get_name() );
+	}
+	for(  uint i = 0;  i < wanted_halts.size();  i++  ) {
+		names += (names.empty() ? "" : ", ") + std::string( wanted_halts[i]->get_name() );
+	}
+	for(  uint i = 0;  i < wanted_convois.size()  &&  i < 4;  i++  ) {
+		names += (names.empty() ? "" : ", ") + std::string( wanted_convois[i]->get_internal_name() );
+	}
+	if(  !names.empty()  ) {
+		found.push_back( format( "film_w_names %s", names ) );
+	}
+
+	// what to show more, how close, how fast
+	static const struct { const char *words; int focus; } focuses[] = {
+		{ "駅を中心|駅を多め|駅多め|駅メイン|駅の様子|ホーム|ターミナル|stations", 1 },
+		{ "列車を中心|列車多め|列車メイン|電車多め|車両|編成を|走行|走る|trains", 2 },
+		{ "街を中心|街多め|街並み|都市|ビル|景色|風景|夜景|city|scenery", 3 }
+	};
+	int focus = 0;
+	std::string focus_word;
+	size_t focus_pos = std::string::npos;
+	for(  uint i = 0;  i < lengthof(focuses);  i++  ) {
+		const size_t pos = find_words( rest, focuses[i].words );
+		if(  pos < focus_pos  ) {
+			focus_pos = pos;
+			focus = focuses[i].focus;
+			focus_word = find_word( rest, focuses[i].words );
+		}
+	}
+	if(  focus  ) {
+		found.push_back( format( "film_w_focus %s", focus_word ) );
+	}
+	const std::string wide = find_word( rest, "俯瞰|空撮|全景|引き|遠く|広く|wide|aerial" ), close = find_word( rest, "アップ|寄り|近く|大きく|close" );
+	if(  !wide.empty()  ) {
+		w.zoom_factor = 0.6f;
+		found.push_back( format( "film_w_camera %s", wide ) );
+	}
+	else if(  !close.empty()  ) {
+		w.zoom_factor = 1.5f;
+		found.push_back( format( "film_w_camera %s", close ) );
+	}
+	const std::string slow = find_word( rest, "ゆっくり|じっくり|のんびり|slow" ), fast = find_word( rest, "テンポよく|テンポ良く|次々|短く|サクサク|fast" );
+	float shot_factor = 1.0f;
+	if(  !slow.empty()  ) {
+		shot_factor = 1.6f;
+		found.push_back( format( "film_w_tempo %s", slow ) );
+	}
+	else if(  !fast.empty()  ) {
+		shot_factor = 0.6f;
+		found.push_back( format( "film_w_tempo %s", fast ) );
+	}
+
+	// tell what was understood
+	if(  !wish.empty()  ) {
+		std::string list;
+		for(  uint i = 0;  i < found.size();  i++  ) {
+			list += (i ? " / " : "") + found[i];
+		}
+		film_t::add_note( list.empty() ? translator::translate( "film_found_nothing" ) : format( "film_found %s", list ).c_str() );
+	}
 
 	// the user adds them later, after checking the texts
 	w.script = "size 1280x720\nfps 30\ncaptions 0\n";
+	if(  !wish.empty()  ) {
+		w.script += "# " + clean( wish.c_str() ) + "\n# " + (found.empty() ? std::string( "-" ) : clean( found[0].c_str() ));
+		for(  uint i = 1;  i < found.size();  i++  ) {
+			w.script += " / " + clean( found[i].c_str() );
+		}
+		w.script += "\n";
+	}
 
 	const std::string centre = wanted_towns.empty() ? "" : get_tile( wanted_towns[0]->get_pos() );
 	const std::vector<std::string> saves = get_saves( request.saves, max( 2, min( 30, seconds / 2 ) ) );
@@ -733,7 +913,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	}
 
 	// first the wishes, then the usual sights
-	const float time = clamp( seconds / 5.0f, 4.0f, 8.0f );
+	const float time = clamp( seconds / 5.0f * shot_factor, 2.5f, 12.0f );
 	const bool has_wish = !wanted_towns.empty()  ||  !wanted_halts.empty()  ||  !wanted_convois.empty();
 	uint town = 0, halt = 0, convoi = 0, event = 0;
 	int last_convoi = -1; // not the same convoy twice in a row
@@ -751,6 +931,11 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			last_convoi = 0;
 		}
 	}
+	else if(  kind == MAP  ) {
+		// the whole map from above first, then the towns one by one
+		w.add_shot( time, get_tile( koord( welt->get_size().x / 2, welt->get_size().y / 2 ) ), "zoom=0.3-0.45",
+			format( "film_overview %s %s", get_number( towns.size() ), get_number( convois.size() ) ) );
+	}
 	else if(  wanted_towns.empty()  &&  !towns.empty()  &&  !has_wish  ) {
 		add_town( w, towns[0], time, true );
 		town = 1;
@@ -759,24 +944,38 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	const uint shift = w.get_random( 3 );
 	for(  uint i = 0;  w.seconds < end - 2  &&  i < max( wanted_towns.size(), max( wanted_halts.size(), wanted_convois.size() ) );  i++  ) {
 		if(  i < wanted_towns.size()  ) {
-			add_town( w, wanted_towns[i], time, wanted_towns[i] == towns[0]  &&  !company );
+			add_town( w, wanted_towns[i], time, !towns.empty()  &&  wanted_towns[i] == towns[0]  &&  !company );
 		}
 		if(  i < wanted_halts.size()  &&  w.seconds < end - 2  ) {
-			add_halt( w, wanted_halts[i], time, wanted_halts[i] == halts[0] );
+			add_halt( w, wanted_halts[i], time, !halts.empty()  &&  wanted_halts[i] == halts[0]  &&  !company );
 		}
 		if(  i < wanted_convois.size()  &&  w.seconds < end - 2  ) {
-			add_convoi( w, welt, wanted_convois[i], time, wanted_convois[i] == convois[0]  &&  convois[0]->get_jahresgewinn() > 0 );
+			add_convoi( w, welt, wanted_convois[i], time, !convois.empty()  &&  wanted_convois[i] == convois[0]  &&  convois[0]->get_jahresgewinn() > 0 );
 		}
 	}
 	for(  uint round = 0;  w.seconds < end - 2  &&  round < 200;  round++  ) {
 		if(  w.seconds + time >= end - 2  &&  w.seconds >= time * 3  &&  !closing_growth  &&  !towns.empty()  ) {
 			// the end is where the film started
-			const stadt_t *last = wanted_towns.empty() ? towns[0] : wanted_towns[0];
-			add_town( w, last, time, last == towns[0]  &&  !company );
+			if(  kind == MAP  &&  wanted_towns.empty()  ) {
+				w.add_shot( time, get_tile( koord( welt->get_size().x / 2, welt->get_size().y / 2 ) ), "zoom=0.45-0.3", "" );
+			}
+			else {
+				const stadt_t *last = wanted_towns.empty() ? towns[0] : wanted_towns[0];
+				add_town( w, last, time, last == towns[0]  &&  !company );
+			}
 			break;
 		}
-		// for a promotion two convoys in four shots, and no news
-		switch(  promotion  &&  round % 4 == 2  ? 0 : round % 4  ) {
+		// 0 convoy, 1 station, 2 news, 3 town
+		static const int patterns[][4] = {
+			{ 0, 1, 2, 3 }, // usual
+			{ 1, 0, 1, 3 }, // stations
+			{ 0, 0, 1, 3 }, // trains
+			{ 3, 0, 3, 1 }, // towns
+			{ 0, 1, 0, 3 }, // promotion: no news
+			{ 3, 1, 3, 0 }  // map: a tour of the towns
+		};
+		const int pattern = focus ? focus : kind == MAP ? 5 : promotion ? 4 : 0;
+		switch(  patterns[pattern][round % 4]  ) {
 			case 0:
 				if(  !convois.empty()  ) {
 					const uint n = min( (int)convois.size(), 8 );

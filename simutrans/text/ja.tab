@@ -2449,6 +2449,34 @@ film_convoy %s %s
 %s。%sを結んでいます。
 film_company %s %s
 %sをご紹介します。まずは%sから。
+film_w_length %s
+長さ: %s秒
+film_w_kind %s
+種類: %s
+film_w_mood %s
+雰囲気: %s
+film_w_company %s
+会社: %s
+film_w_promotion
+PR（できごと・発展なし、列車と駅を多め）
+film_w_type %s
+乗り物: %s
+film_w_names %s
+名前: %s
+film_w_focus %s
+多めに撮るもの: %s
+film_w_camera %s
+カメラ: %s
+film_w_tempo %s
+テンポ: %s
+film_found %s
+希望文から分かったこと: %s
+film_found_nothing
+希望文の中に、使える言葉が見つかりませんでした。いつもの撮り方で撮りました（使える言葉は documentation/film.md にあります）。
+film_overview %s %s
+このマップには %s 個の街があり、%s 編成の乗り物が走っています。
+There are no such vehicles in service, therefore the film shows all.
+その乗り物は走っていないので、すべての乗り物を撮りました。
 This company has no stations or vehicles in service, therefore the film shows the map.
 この会社には、使われている駅も走っている乗り物もないので、マップ全体を撮りました。
 film_from_to %s %s
