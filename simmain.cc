@@ -48,6 +48,7 @@
 #include "display/simgraph.h"
 #include "display/visual_fx.h"
 #include "display/film.h"
+#include "display/film_compare.h"
 #include "simevent.h"
 
 #include "simversion.h"
@@ -404,6 +405,7 @@ void print_help()
 		" -film FILE          record a film of the game loaded with -load, FILE is the script\n"
 		" -film_out FILE      the film (*.mp4 needs the program ffmpeg, otherwise png files)\n"
 		" -film_preview       only save one png file for each shot\n"
+		" -film_compare NAME  compare the savegames starting with NAME (see display/film_compare.h)\n"
 		" -screensize WxH     set screensize to width W and height H\n"
 		" -mcp-port PORT      start MCP (Model Context Protocol) server on PORT\n"
 		" -server [PORT]      starts program as server (for network game)\n"
@@ -1799,6 +1801,18 @@ int simu_main(int argc, char** argv)
 	}
 #endif
 	int exit_code = EXIT_SUCCESS;
+	if(  const char *compare_prefix = args.gimme_arg("-film_compare", 1)  ) {
+		std::string error;
+		const std::string result = film_compare_t::compare( welt, compare_prefix, false, error );
+		if(  result.empty()  ) {
+			fprintf( stderr, "film: %s\n", error.c_str() );
+			exit_code = EXIT_FAILURE;
+		}
+		else {
+			printf( "%s", result.c_str() );
+		}
+		env_t::quit_simutrans = true;
+	}
 	if(  !film_script.empty()  ) {
 		std::string error = "no savegame, use -load";
 		dr_chdir( start_dir );

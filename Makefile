@@ -370,6 +370,7 @@ SOURCES += display/simview.cc
 SOURCES += display/visual_fx.cc
 SOURCES += display/film.cc
 SOURCES += display/film_plan.cc
+SOURCES += display/film_compare.cc
 SOURCES += gui/film_frame.cc
 SOURCES += sys/child_process.cc
 SOURCES += display/viewport.cc

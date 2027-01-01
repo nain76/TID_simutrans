@@ -2571,3 +2571,37 @@ the film is too long, at most 30 minutes
 動画が長すぎます（30分まで）
 this file name is not allowed
 このファイル名は使えません
+Compare the savegames
+断面を比べる
+Compares the savegames which start with this name, and lists what changed (new stations, lines, growing towns) as ideas for a film.
+この名前で始まるセーブを古い順に比べて、変わったところ（新しい駅・路線、伸びた街など）を動画の見どころの候補として書き出します。
+Write the start of the names of the savegames first.
+先に「発展に使うセーブ名の先頭」を書いてください。
+The savegames were not compared:
+断面を比べられませんでした:
+Fewer than two savegames of this pak start with this name.
+この名前で始まる、このpakのセーブが2つ以上ありません。
+Savegames cannot be loaded in network games.
+ネットワークゲームの最中はセーブを開けません。一度開いたセーブは要約が残るので、次からは開かずに比べられます。
+film_cmp_done %s
+断面を比べました。結果は次のファイルにあります:\n%s\n\n見どころの候補（おもしろそうな順）:
+film_cmp_date %s %s
+%s年%s月
+film_cmp_new_halt %s %s %s
+%s、%sの%sができました
+film_cmp_closed_halt %s %s
+%sの%sがなくなりました
+film_cmp_new_line %s %s %s
+%s、%sの新しい路線「%s」
+film_cmp_new_company %s %s
+%s、%sが参入しました
+film_cmp_convoys %s %s %s
+%sの編成が %s → %s に
+film_cmp_new_town %s %s
+%s、新しい街 %s
+film_cmp_town %s %s %s %s
+%sの人口 %s → %s（%s%%増）
+film_cmp_halt_use %s %s %s
+%sの利用 %s → %s 人/月
+film_cmp_best %s %s
+稼ぎ頭が %s から %s に交代

@@ -1661,3 +1661,37 @@ film_departure %s
 Next stop: %s.
 film_growth
 {date}: {town}, {population} inhabitants
+Compare the savegames
+Compare the savegames
+Compares the savegames which start with this name, and lists what changed (new stations, lines, growing towns) as ideas for a film.
+Compares the savegames which start with this name, and lists what changed (new stations, lines, growing towns) as ideas for a film.
+Write the start of the names of the savegames first.
+Write the start of the names of the savegames first.
+The savegames were not compared:
+The savegames were not compared:
+Fewer than two savegames of this pak start with this name.
+Fewer than two savegames of this pak start with this name.
+Savegames cannot be loaded in network games.
+Savegames cannot be loaded in network games.
+film_cmp_done %s
+The savegames were compared. The result is in\n%s\n\nIdeas for a film (the most interesting first):
+film_cmp_date %s %s
+%s-%s
+film_cmp_new_halt %s %s %s
+%s: %s opened %s
+film_cmp_closed_halt %s %s
+%s closed %s
+film_cmp_new_line %s %s %s
+%s: new line of %s, %s
+film_cmp_new_company %s %s
+%s: %s started
+film_cmp_convoys %s %s %s
+%s: %s convoys, now %s
+film_cmp_new_town %s %s
+%s: new town %s
+film_cmp_town %s %s %s %s
+%s grew from %s to %s (+%s%%)
+film_cmp_halt_use %s %s %s
+%s: %s passengers a month, now %s
+film_cmp_best %s %s
+The best convoy was %s, now %s

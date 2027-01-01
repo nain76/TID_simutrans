@@ -13,6 +13,7 @@
 #include "../simtypes.h"
 
 class karte_t;
+class player_t;
 
 
 /// Explains the script language to an AI
@@ -81,6 +82,14 @@ public:
 	/// Changes after each request, since there may be new films
 	static uint32 get_request_count();
 	static void run_request( karte_t *welt );
+
+	/// Compares the savegames starting with prefix, also with run_request()
+	static void set_compare_request( const std::string &prefix );
+
+	/// Savegames of this pak whose names start with start, the oldest first, at most max_count spread over the whole time
+	static std::vector<std::string> get_saves( const std::string &start, uint max_count );
+	/// The name of the company without the names of the players in brackets
+	static std::string get_company_name( const player_t *player );
 };
 
 #endif

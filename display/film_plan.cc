@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "film.h"
+#include "film_compare.h"
 #include "../pathes.h"
 #include "../simcity.h"
 #include "../simconvoi.h"
@@ -38,6 +39,7 @@
 static film_plan_t::request_t pending;
 static bool has_pending = false;
 static std::string pending_captions;
+static std::string pending_compare;
 static uint32 request_count = 0;
 
 
@@ -186,7 +188,7 @@ struct save_t {
 
 
 /// The oldest first, at most max_count spread over the whole time
-static std::vector<std::string> get_saves( const std::string &start, uint max_count )
+std::vector<std::string> film_plan_t::get_saves( const std::string &start, uint max_count )
 {
 	std::vector<save_t> list;
 	if(  !start.empty()  ) {
@@ -371,7 +373,7 @@ static bool is_wanted( const std::string &wish, const std::string &name )
 
 
 /// "Foo railway(alice/bob)" -> "Foo railway": the names of the players are often added in brackets
-static std::string get_company_name( const player_t *player )
+std::string film_plan_t::get_company_name( const player_t *player )
 {
 	std::string name = player->get_name();
 	size_t cut = std::min( name.find( '(' ), name.find( "\xEF\xBC\x88" ) ); // ( or the wide one
@@ -439,7 +441,7 @@ static player_t *find_company( karte_t *welt, const std::string &wish, std::stri
 		if(  player == NULL  ) {
 			continue;
 		}
-		const std::string name = get_company_name( player );
+		const std::string name = film_plan_t::get_company_name( player );
 		const std::string part = get_common_part( wish, name );
 		const size_t chars = get_chars( part ).size(), name_chars = get_chars( name ).size();
 		bool common = false;
@@ -806,7 +808,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	// a film to advertise: trains and stations rather than news
 	const bool promotion = company  ||  (kind != MAP  &&  contains( rest, "PR|ＰＲ|宣伝|紹介|プロモーション|広告|promotion|advert" ));
 	if(  company  ) {
-		found.push_back( format( "film_w_company %s", get_company_name( company ) ) );
+		found.push_back( format( "film_w_company %s", film_plan_t::get_company_name( company ) ) );
 	}
 	if(  promotion  ) {
 		found.push_back( format( "film_w_promotion" ) );
@@ -946,7 +948,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		for(  int i = 0;  i < MAX_PLAYER_COUNT;  i++  ) {
 			const player_t *player = welt->get_player( i );
 			if(  player  &&  i != 1  ) {
-				list += (list.empty() ? "" : ", ") + get_company_name( player );
+				list += (list.empty() ? "" : ", ") + film_plan_t::get_company_name( player );
 			}
 		}
 		film_t::add_note( format( "film_no_company %s", list ).c_str() );
@@ -1107,7 +1109,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		// the company first: its busiest station, or its best convoy
 		if(  !halts.empty()  ) {
 			w.add_shot( time, get_tile( halts[0]->get_basis_pos() ), w.get_random( 2 ) ? "zoom=0.7-1.1" : "zoom=1.2-0.8",
-				format( "film_company %s %s", get_company_name( company ), halts[0]->get_name() ) );
+				format( "film_company %s %s", film_plan_t::get_company_name( company ), halts[0]->get_name() ) );
 			halt = 1;
 		}
 		else {
@@ -1369,6 +1371,12 @@ std::vector<std::string> film_plan_t::get_films_without_captions()
 }
 
 
+void film_plan_t::set_compare_request( const std::string &prefix )
+{
+	pending_compare = prefix;
+}
+
+
 void film_plan_t::run_request( karte_t *welt )
 {
 	if(  !pending_captions.empty()  ) {
@@ -1385,6 +1393,23 @@ void film_plan_t::run_request( karte_t *welt )
 		}
 		else {
 			buf.printf( "%s\n%s", translator::translate( "The captions were not added:" ), translator::translate( error.c_str() ) );
+		}
+		request_count++;
+		welt->reset_timer();
+		create_win( new news_img( buf ), w_info, magic_none );
+	}
+	if(  !pending_compare.empty()  ) {
+		const std::string prefix = pending_compare;
+		pending_compare.clear();
+		std::string error;
+		const std::string result = film_compare_t::compare( welt, prefix, true, error );
+		cbuffer_t buf;
+		if(  result.empty()  ) {
+			buf.printf( "%s\n%s", translator::translate( "The savegames were not compared:" ), translator::translate( error.c_str() ) );
+		}
+		else {
+			buf.printf( translator::translate( "film_cmp_done %s" ), (std::string( env_t::user_dir ) + SCREENSHOT_PATH_X + prefix + film_compare_t::SUFFIX).c_str() );
+			buf.printf( "\n\n%s", film_compare_t::get_best( result, 6 ).c_str() );
 		}
 		request_count++;
 		welt->reset_timer();

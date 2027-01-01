@@ -50,6 +50,11 @@ film_frame_t::film_frame_t() :
 	saves.set_text( saves_text, sizeof(saves_text) );
 	add_component( &saves );
 
+	compare.init( button_t::roundbox | button_t::flexible, "Compare the savegames" );
+	compare.set_tooltip( "Compares the savegames which start with this name, and lists what changed (new stations, lines, growing towns) as ideas for a film." );
+	compare.add_listener( this );
+	add_component( &compare, 2 );
+
 	narration.init( button_t::square_state, "Write lines for a narration" );
 	narration.set_tooltip( "The shots get long enough to speak them, and the lines are also saved as text. Add the voice later." );
 	narration.pressed = film_narration;
@@ -154,6 +159,13 @@ bool film_frame_t::action_triggered( gui_action_creator_t *comp, value_t v )
 		if(  i >= 0  &&  i < (int)film_names.size()  ) {
 			film_plan_t::set_captions_request( film_names[i] );
 		}
+	}
+	else if(  comp == &compare  ) {
+		if(  saves_text[0] == 0  ) {
+			create_win( new news_img( "Write the start of the names of the savegames first." ), w_info, magic_none );
+			return true;
+		}
+		film_plan_t::set_compare_request( saves_text );
 	}
 	else if(  comp == &use_ai  ) {
 		film_use_ai = use_ai.pressed = !use_ai.pressed;

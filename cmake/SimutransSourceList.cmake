@@ -84,6 +84,7 @@ target_sources(simutrans PRIVATE
 		display/visual_fx.cc
 		display/film.cc
 		display/film_plan.cc
+		display/film_compare.cc
 		display/viewport.cc
 		finder/placefinder.cc
 		freight_list_sorter.cc
