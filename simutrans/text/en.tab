@@ -1597,6 +1597,8 @@ film_convoy %s %s
 %s, on the way from %s.
 film_company %s %s
 Welcome to %s. We start at %s.
+film_no_company %s
+No company of the map matched the wish. Write (a part of at least three letters of) its name: %s
 film_kind_ranking
 Ranking
 film_kind_spotting

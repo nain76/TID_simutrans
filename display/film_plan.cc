@@ -385,23 +385,89 @@ static std::string get_company_name( const player_t *player )
 }
 
 
-/// the company named in the wish (with or without the names of the players), or NULL
-static player_t *find_company( karte_t *welt, const std::string &wish, uint min_name )
+/// UTF-8 text in characters
+static std::vector<std::string> get_chars( const std::string &text )
 {
+	std::vector<std::string> chars;
+	for(  size_t pos = 0;  pos < text.size();  ) {
+		const uint8 c = (uint8)text[pos];
+		const size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+		chars.push_back( text.substr( pos, len ) );
+		pos += len;
+	}
+	return chars;
+}
+
+
+/// the longest part of the name, which is also in the text
+static std::string get_common_part( const std::string &text, const std::string &name )
+{
+	const std::vector<std::string> a = get_chars( text ), b = get_chars( name );
+	size_t best = 0, best_end = 0;
+	std::vector<size_t> last( b.size() + 1, 0 ), now( b.size() + 1, 0 );
+	for(  size_t i = 1;  i <= a.size();  i++  ) {
+		for(  size_t j = 1;  j <= b.size();  j++  ) {
+			now[j] = a[i - 1] == b[j - 1] ? last[j - 1] + 1 : 0;
+			if(  now[j] > best  ) {
+				best = now[j];
+				best_end = j;
+			}
+		}
+		last.swap( now );
+	}
+	std::string part;
+	for(  size_t j = best_end - best;  j < best_end;  j++  ) {
+		part += b[j];
+	}
+	return part;
+}
+
+
+/**
+ * The company named in the wish, or NULL. A part of the name is enough ("Kamimaru railway" for
+ * "Kemo Kamimaru railway group (alice)"), if it is long, and not only a word like "railway".
+ * @param matched the text of the wish, which names it
+ */
+static player_t *find_company( karte_t *welt, const std::string &wish, std::string &matched )
+{
+	static const char *common_words[] = { "グループ", "ホールディングス", "電鉄", "鉄道", "電気鉄道", "交通", "急行", "バス", "公共事業", "会社", "railway", "group", "company" };
 	player_t *found = NULL;
-	size_t found_size = 0;
+	size_t found_chars = 0;
+	bool tie = false;
 	for(  int i = 0;  i < MAX_PLAYER_COUNT;  i++  ) {
 		player_t *player = welt->get_player( i );
 		if(  player == NULL  ) {
 			continue;
 		}
-		const std::string full = player->get_name(), name = get_company_name( player );
-		const std::string &match = wish.find( full ) != std::string::npos ? full : name;
-		// the longest name wins ("Foo railway group" before "Foo railway")
-		if(  match.size() >= min_name  &&  match.size() > found_size  &&  wish.find( match ) != std::string::npos  ) {
-			found = player;
-			found_size = match.size();
+		const std::string name = get_company_name( player );
+		const std::string part = get_common_part( wish, name );
+		const size_t chars = get_chars( part ).size(), name_chars = get_chars( name ).size();
+		bool common = false;
+		for(  uint w = 0;  w < lengthof(common_words);  w++  ) {
+			common |= part == common_words[w];
 		}
+		// at least three characters, and at least the half of the name
+		if(  common  ||  chars < 3  ||  chars * 2 < name_chars  ) {
+			continue;
+		}
+		if(  chars > found_chars  ) {
+			found = player;
+			found_chars = chars;
+			matched = part;
+			tie = false;
+		}
+		else if(  chars == found_chars  ) {
+			tie = true;
+		}
+	}
+	if(  tie  ) {
+		// "XX railway" could be two companies
+		matched.clear();
+		return NULL;
+	}
+	// with the names of the players, if they are also written
+	if(  found  &&  wish.find( found->get_name() ) != std::string::npos  ) {
+		matched = found->get_name();
 	}
 	return found;
 }
@@ -602,13 +668,13 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 
 	// names in the wish are not keywords: "夕陽丘駅" is no sunset, "XX電車" asks for no trains
 	const uint min_name = 4; // bytes, i.e. two Japanese characters
-	const player_t *company = find_company( welt, wish, min_name );
+	std::string company_text;
+	const player_t *company = find_company( welt, wish, company_text );
 	std::string rest = wish;
 	{
 		std::vector<std::string> names;
 		if(  company  ) {
-			names.push_back( company->get_name() );
-			names.push_back( get_company_name( company ) );
+			names.push_back( company_text );
 		}
 		FOR( vector_tpl<halthandle_t>, const halt, haltestelle_t::get_alle_haltestellen() ) {
 			names.push_back( halt->get_name() );
@@ -872,6 +938,18 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	const bool clips = request.clips  ||  !clips_word.empty();
 	if(  !clips_word.empty()  ) {
 		found.push_back( format( "film_w_clips %s", clips_word ) );
+	}
+
+	// a company seems to be meant, but its name was not found: show the names
+	if(  !company  &&  contains( rest, "グループ|電鉄|鉄道|交通|会社|急行|railway|company" )  ) {
+		std::string list;
+		for(  int i = 0;  i < MAX_PLAYER_COUNT;  i++  ) {
+			const player_t *player = welt->get_player( i );
+			if(  player  &&  i != 1  ) {
+				list += (list.empty() ? "" : ", ") + get_company_name( player );
+			}
+		}
+		film_t::add_note( format( "film_no_company %s", list ).c_str() );
 	}
 
 	// tell what was understood

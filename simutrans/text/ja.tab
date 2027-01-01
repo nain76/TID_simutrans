@@ -2449,6 +2449,8 @@ film_convoy %s %s
 %s。%sを結んでいます。
 film_company %s %s
 %sをご紹介します。まずは%sから。
+film_no_company %s
+希望文の会社の名前が、どの会社とも合いませんでした。会社の名前（3文字以上の続き）を書いてください: %s
 film_kind_ranking
 ランキング
 film_kind_spotting
