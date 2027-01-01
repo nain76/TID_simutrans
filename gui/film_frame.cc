@@ -20,9 +20,9 @@ static char wish_text[1024] = "";
 static char saves_text[128] = "";
 static sint32 film_seconds = 30;
 static int film_kind = 0;
-static bool film_narration = false, film_use_ai = false;
+static bool film_narration = false, film_use_ai = false, film_portrait = false, film_clips = false;
 
-static const char *kinds[film_plan_t::MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey" };
+static const char *kinds[film_plan_t::MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey", "film_kind_ranking", "film_kind_spotting" };
 
 film_frame_t::film_frame_t() :
 	gui_frame_t( translator::translate("Record a film") )
@@ -55,6 +55,18 @@ film_frame_t::film_frame_t() :
 	narration.pressed = film_narration;
 	narration.add_listener( this );
 	add_component( &narration, 2 );
+
+	portrait.init( button_t::square_state, "Portrait for short videos" );
+	portrait.set_tooltip( "1080x1920, for YouTube Shorts and similar." );
+	portrait.pressed = film_portrait;
+	portrait.add_listener( this );
+	add_component( &portrait, 2 );
+
+	clips.init( button_t::square_state, "Also each shot as a clip" );
+	clips.set_tooltip( "Saves each shot as a film of its own (film0001_clip01.mp4 ...), to use them in a video editor." );
+	clips.pressed = film_clips;
+	clips.add_listener( this );
+	add_component( &clips, 2 );
 
 	use_ai.init( button_t::square_state, "Let an AI write the script" );
 	use_ai.set_tooltip( "Sends your text and the names and numbers of towns, stations, convoys and news to Claude." );
@@ -146,6 +158,12 @@ bool film_frame_t::action_triggered( gui_action_creator_t *comp, value_t v )
 	else if(  comp == &use_ai  ) {
 		film_use_ai = use_ai.pressed = !use_ai.pressed;
 	}
+	else if(  comp == &portrait  ) {
+		film_portrait = portrait.pressed = !portrait.pressed;
+	}
+	else if(  comp == &clips  ) {
+		film_clips = clips.pressed = !clips.pressed;
+	}
 	else if(  comp == &preview  ||  comp == &record  ) {
 		if(  env_t::networkmode  ) {
 			create_win( new news_img( "not possible in network games" ), w_info, magic_none );
@@ -159,6 +177,8 @@ bool film_frame_t::action_triggered( gui_action_creator_t *comp, value_t v )
 		request.use_ai = film_use_ai;
 		request.saves = saves_text;
 		request.preview = comp == &preview;
+		request.portrait = film_portrait;
+		request.clips = film_clips;
 		film_plan_t::set_request( request );
 	}
 	return true;

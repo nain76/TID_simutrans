@@ -30,6 +30,9 @@
 #include "../sys/simsys.h"
 #include "../utils/searchfolder.h"
 #include "../vehicle/simvehicle.h"
+#include "../boden/grund.h"
+#include "../boden/wege/weg.h"
+#include "../dataobj/route.h"
 
 
 static film_plan_t::request_t pending;
@@ -630,7 +633,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	else {
 		seconds = request.seconds;
 	}
-	static const char *kind_names[MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey" };
+	static const char *kind_names[MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey", "film_kind_ranking", "film_kind_spotting" };
 
 	// what kind of film? (the kind chosen in the window wins)
 	int kind = request.kind;
@@ -639,7 +642,9 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			"マップ紹介|マップを紹介|全体を紹介|街を紹介|街めぐり|案内|map tour|overview",
 			"ハイライト|できごと|出来事|ニュース|開業|highlight|news",
 			"タイムラプス|発展|移り変わり|成長|変化|time lapse|timelapse|growth",
-			"前面展望|始発|終点|車窓|乗って|乗車|追いかけ|追跡|journey" };
+			"前面展望|始発|終点|車窓|乗って|乗車|追いかけ|追跡|journey",
+			"ランキング|TOP|トップ|ベスト|順位|稼ぎ頭|ranking",
+			"走行シーン|撮り鉄|通過|名所|絶景|鉄橋|spotting" };
 		size_t first = std::string::npos;
 		for(  int k = MAP;  k < MAX_KINDS;  k++  ) {
 			const size_t pos = find_words( rest, kind_words[k] );
@@ -821,7 +826,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	// what to show more, how close, how fast
 	static const struct { const char *words; int focus; } focuses[] = {
 		{ "駅を中心|駅を多め|駅多め|駅メイン|駅の様子|ホーム|ターミナル|stations", 1 },
-		{ "列車を中心|列車多め|列車メイン|電車多め|車両|編成を|走行|走る|trains", 2 },
+		{ "列車を中心|列車多め|列車メイン|電車多め|車両|編成を|走る|trains", 2 },
 		{ "街を中心|街多め|街並み|都市|ビル|景色|風景|夜景|city|scenery", 3 }
 	};
 	int focus = 0;
@@ -858,6 +863,17 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		found.push_back( format( "film_w_tempo %s", fast ) );
 	}
 
+	const std::string portrait_word = find_word( rest, "縦長|縦型|縦動画|ショート|shorts|Shorts|TikTok|リール|vertical" );
+	const bool portrait = request.portrait  ||  !portrait_word.empty();
+	if(  !portrait_word.empty()  ) {
+		found.push_back( format( "film_w_portrait %s", portrait_word ) );
+	}
+	const std::string clips_word = find_word( rest, "素材|クリップ|clips" );
+	const bool clips = request.clips  ||  !clips_word.empty();
+	if(  !clips_word.empty()  ) {
+		found.push_back( format( "film_w_clips %s", clips_word ) );
+	}
+
 	// tell what was understood
 	if(  !wish.empty()  ) {
 		std::string list;
@@ -868,7 +884,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	}
 
 	// the user adds them later, after checking the texts
-	w.script = "size 1280x720\nfps 30\ncaptions 0\n";
+	w.script = std::string( portrait ? "size 1080x1920\n" : "size 1280x720\n" ) + "fps 30\ncaptions 0\n" + (clips ? "clips 1\n" : "");
 	if(  !wish.empty()  ) {
 		w.script += "# " + clean( wish.c_str() ) + "\n# " + (found.empty() ? std::string( "-" ) : clean( found[0].c_str() ));
 		for(  uint i = 1;  i < found.size();  i++  ) {
@@ -912,8 +928,98 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		kind = MAP;
 	}
 
-	// first the wishes, then the usual sights
 	const float time = clamp( seconds / 5.0f * shot_factor, 2.5f, 12.0f );
+	const std::string map_centre = get_tile( koord( welt->get_size().x / 2, welt->get_size().y / 2 ) );
+	if(  kind == RANKING  ) {
+		// from the last place to the first, the stations if the wish wants them more
+		const bool by_station = focus == 1  &&  halts.size() >= 2;
+		const uint count = min( by_station ? (uint)halts.size() : (uint)convois.size(), (uint)clamp( seconds / 6, 3, 5 ) );
+		if(  count >= 2  ) {
+			const float each = (seconds - time) / count;
+			w.add_shot( time, map_centre, "zoom=0.35-0.5", format( by_station ? "film_ranking_stations %s" : "film_ranking_convoys %s", get_number( count ) ) );
+			for(  uint i = count;  i-- > 0;  ) {
+				if(  by_station  ) {
+					w.add_shot( each, get_tile( halts[i]->get_basis_pos() ), i == 0 ? "zoom=0.9-1.4" : "zoom=1.2-1.0",
+						format( "film_rank %s %s", get_number( i + 1 ), halts[i]->get_name() ) + " " + format( "film_rank_passengers %s", get_number( get_passengers( halts[i] ) ) ) );
+				}
+				else {
+					w.add_shot( each, get_id( welt, convois[i] ), i == 0 ? "wait=4 zoom=1.5-2.2" : "wait=4 zoom=2",
+						format( "film_rank %s %s", get_number( i + 1 ), convois[i]->get_internal_name() ) + (convois[i]->get_jahresgewinn() > 0 ? " " + format( "film_rank_profit %s", get_number( convois[i]->get_jahresgewinn() / 100 ) ) : std::string()) );
+				}
+			}
+			return w.finish();
+		}
+		film_t::add_note( "Not enough convoys or stations for a ranking, therefore the film shows the map." );
+		kind = MAP;
+	}
+	if(  kind == SPOTTING  ) {
+		// nice places on the way of the convoys: bridges, water, curves; not stations
+		struct spot_t { convoihandle_t cnv; koord3d place, before; int score; };
+		std::vector<spot_t> spots;
+		const uint wanted = (uint)clamp( (int)(seconds / max( time, 8.0f )), 2, 12 );
+		for(  uint c = 0;  c < convois.size()  &&  c < 24  &&  spots.size() < wanted;  c++  ) {
+			const convoihandle_t cnv = convois[c];
+			if(  strcmp( get_type( cnv ), "plane" ) == 0  ||  !cnv->get_vehicle_count()  ) {
+				continue;
+			}
+			const route_t *route = cnv->get_route();
+			// later shots wait longer: their convoy drives on meanwhile
+			const uint now = cnv->front()->get_route_index(), count = route->get_count();
+			// at the end of its way (e.g. loading): most convoys come back the same way
+			const bool back = now + 12 >= count;
+			const uint first = back ? 2 : now + 4 + spots.size() * 12;
+			spot_t best = { cnv, koord3d::invalid, koord3d::invalid, 0 };
+			for(  uint i = first;  i + 2 < count;  i++  ) {
+				const grund_t *gr = welt->lookup( route->at( i ) );
+				if(  gr == NULL  ||  gr->get_halt().is_bound()  ) {
+					continue;
+				}
+				int score = gr->ist_bruecke() ? 3 : 0;
+				for(  int n = 0;  n < 8  &&  score < 2;  n++  ) {
+					const grund_t *next = welt->lookup_kartenboden( route->at( i ).get_2d() + koord::neighbours[n] );
+					if(  next  &&  next->is_water()  ) {
+						score += 2;
+					}
+				}
+				const weg_t *way = gr->get_weg_nr( 0 );
+				if(  way  &&  ribi_t::is_bend( way->get_ribi_unmasked() )  ) {
+					score += 1;
+				}
+				bool apart = true;
+				for(  uint j = 0;  j < spots.size();  j++  ) {
+					apart &= koord_distance( spots[j].place.get_2d(), route->at( i ).get_2d() ) >= 8;
+				}
+				if(  apart  &&  score > best.score  ) {
+					best.place = route->at( i );
+					best.before = route->at( back ? min( count - 1, i + 6 ) : max( now, i - 6 ) );
+					best.score = score;
+				}
+			}
+			if(  best.score == 0  &&  first + 2 < count  ) {
+				// at least the convoy driving by
+				const uint i = back ? count / 2 : first;
+				best.place = route->at( i );
+				best.before = route->at( back ? min( count - 1, i + 6 ) : now );
+			}
+			if(  best.place != koord3d::invalid  ) {
+				spots.push_back( best );
+			}
+		}
+		if(  spots.size() >= 2  ) {
+			static const char *cameras[] = { "zoom=1.4", "zoom=1.2-1.5", "zoom=1.6-1.3" };
+			for(  uint i = 0;  i < spots.size();  i++  ) {
+				const char *key = spots[i].score >= 3 ? "film_spot_bridge %s" : spots[i].score >= 2 ? "film_spot_water %s" : spots[i].score == 1 ? "film_spot_curve %s" : "film_spot_by %s";
+				// time to drive through the picture
+				w.add_shot( max( time, 8.0f ), get_id( welt, spots[i].cnv ), "wait=" + get_tile( spots[i].before.get_2d() ) + " look=" + get_tile( spots[i].place.get_2d() ) + " " + cameras[w.get_random( lengthof(cameras) )],
+					format( key, spots[i].cnv->get_internal_name() ) );
+			}
+			return w.finish();
+		}
+		film_t::add_note( "No convoys on their way, therefore the film shows the map." );
+		kind = MAP;
+	}
+
+	// first the wishes, then the usual sights
 	const bool has_wish = !wanted_towns.empty()  ||  !wanted_halts.empty()  ||  !wanted_convois.empty();
 	uint town = 0, halt = 0, convoi = 0, event = 0;
 	int last_convoi = -1; // not the same convoy twice in a row
@@ -933,7 +1039,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	}
 	else if(  kind == MAP  ) {
 		// the whole map from above first, then the towns one by one
-		w.add_shot( time, get_tile( koord( welt->get_size().x / 2, welt->get_size().y / 2 ) ), "zoom=0.3-0.45",
+		w.add_shot( time, map_centre, "zoom=0.3-0.45",
 			format( "film_overview %s %s", get_number( towns.size() ), get_number( convois.size() ) ) );
 	}
 	else if(  wanted_towns.empty()  &&  !towns.empty()  &&  !has_wish  ) {
@@ -957,7 +1063,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		if(  w.seconds + time >= end - 2  &&  w.seconds >= time * 3  &&  !closing_growth  &&  !towns.empty()  ) {
 			// the end is where the film started
 			if(  kind == MAP  &&  wanted_towns.empty()  ) {
-				w.add_shot( time, get_tile( koord( welt->get_size().x / 2, welt->get_size().y / 2 ) ), "zoom=0.45-0.3", "" );
+				w.add_shot( time, map_centre, "zoom=0.45-0.3", "" );
 			}
 			else {
 				const stadt_t *last = wanted_towns.empty() ? towns[0] : wanted_towns[0];
@@ -1038,7 +1144,9 @@ static std::string ask_ai( karte_t *welt, const film_plan_t::request_t &request,
 		"introduce the map: towns, stations, trains",
 		"highlights: show the news in the order of time",
 		"growth: the same place with the same camera and light in one savegame after the other (load=), two to three seconds each",
-		"journey: follow one convoy from the first to the last station (wait=stop, stops=, announce=)"
+		"journey: follow one convoy from the first to the last station (wait=stop, stops=, announce=)",
+		"ranking: the best convoys (or the busiest stations), from the last place to the first, with the place in the caption",
+		"train spotting: the camera stays at a nice place on the way (bridge, water, curve; look=tile:x,y) and a convoy drives through (wait=tile a few tiles before)"
 	};
 	char seconds[32];
 	sprintf( seconds, "%d", request.seconds );

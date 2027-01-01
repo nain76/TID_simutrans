@@ -1597,6 +1597,32 @@ film_convoy %s %s
 %s, on the way from %s.
 film_company %s %s
 Welcome to %s. We start at %s.
+film_kind_ranking
+Ranking
+film_kind_spotting
+Train spotting
+film_w_portrait %s
+portrait: %s
+film_w_clips %s
+clips: %s
+film_ranking_convoys %s
+The top %s earners of this year!
+film_ranking_stations %s
+The %s busiest stations!
+film_rank %s %s
+No. %s: %s
+film_rank_passengers %s
+(%s passengers)
+film_rank_profit %s
+(profit this year %s)
+film_spot_bridge %s
+%s on the bridge.
+film_spot_water %s
+%s by the water.
+film_spot_curve %s
+%s in the curve.
+film_spot_by %s
+Here comes %s.
 film_w_length %s
 length: %s s
 film_w_kind %s

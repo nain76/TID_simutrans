@@ -41,6 +41,7 @@ struct shot_t {
 	int line;
 	float seconds;
 	std::string at, to, wait;
+	std::string look; // the camera stays there, e.g. a convoy drives through the picture
 	float zoom[2];
 	float hour[2];
 	float move[2]; // tiles to the right and down on the screen
@@ -57,7 +58,10 @@ struct film_script_t {
 	int width, height, fps;
 	int voice; // number of the speaker of VOICEVOX, -1: no voice
 	bool captions; // in the picture
+	bool clips;    // each shot also as a film of its own
 	std::vector<shot_t> shots;
+
+	bool is_portrait() const { return height > width; }
 };
 
 /// position on the endless map picture, 1.0 is the width of a tile
@@ -191,6 +195,9 @@ static bool parse_shot( const std::vector<std::string> &keys, const std::vector<
 		else if(  key == "wait"  ) {
 			shot.wait = value;
 		}
+		else if(  key == "look"  ) {
+			shot.look = value;
+		}
 		else if(  key == "zoom"  ) {
 			ok = parse_range( value, 0.125f, 4, shot.zoom );
 		}
@@ -255,6 +262,7 @@ static bool parse_script( const std::string &text, film_script_t &script, std::s
 	script.fps = 30;
 	script.voice = -1;
 	script.captions = true;
+	script.clips = false;
 	script.shots.clear();
 
 	size_t pos = text.compare( 0, 3, "\xEF\xBB\xBF" ) == 0 ? 3 : 0;
@@ -312,6 +320,12 @@ static bool parse_script( const std::string &text, film_script_t &script, std::s
 				return parse_error( error, line, "captions must be 0 or 1" );
 			}
 			script.captions = words[1] == "1";
+		}
+		else if(  words[0] == "clips"  ) {
+			if(  words.size() != 2  ||  (words[1] != "0"  &&  words[1] != "1")  ) {
+				return parse_error( error, line, "clips must be 0 or 1" );
+			}
+			script.clips = words[1] == "1";
 		}
 		else if(  words[0] == "voice"  ) {
 			float voice;
@@ -519,7 +533,8 @@ static crop_t set_camera( karte_t *welt, const view_pos_t &pos, float zoom, cons
 {
 	const float canvas_width = display_get_width(), canvas_height = display_get_height();
 	// the same script shows the same part of the map in all resolutions
-	const float raster = get_base_tile_raster_width() * zoom * script.height / 720.0f;
+	// a portrait film shows as much across as a landscape film shows from top to bottom
+	const float raster = get_base_tile_raster_width() * zoom * min( script.width, script.height ) / 720.0f;
 
 	// smallest level, which has enough pixels; but the part must fit into the buffer
 	int new_level = 0;
@@ -713,9 +728,9 @@ static std::vector<std::string> split_caption( const std::string &text )
 
 
 /// The program for the captions breaks lines only at blanks, i.e. not in Japanese texts
-static std::string break_lines( const std::string &text )
+/// @param max_width in half width characters
+static std::string break_lines( const std::string &text, int max_width = 46 )
 {
-	const int max_width = 46;
 	std::string result, line;
 	size_t comma = 0; // end of the last comma in this line
 	for(  size_t pos = 0;  pos < text.size();  ) {
@@ -953,6 +968,8 @@ private:
 	bool video_started;
 
 	std::vector<caption_t> captions;
+	struct chapter_t { float start, fade; std::string label; };
+	std::vector<chapter_t> chapters; // one for each shot
 	std::string lines; // of the narration
 	std::vector<sint16> voice;
 	uint32 voice_rate;
@@ -970,6 +987,8 @@ private:
 	bool wait_for_shot( const shot_t &shot, target_t &target, std::string &error );
 	bool record_shot( const shot_t &shot, bool first, int shot_number, std::string &error );
 	bool finish_video( std::string &error );
+	void write_chapters() const;
+	void cut_clips( const std::string &folder, const std::string &base ) const;
 
 public:
 	bool has_loaded;
@@ -989,7 +1008,8 @@ void recorder_t::add_caption( float start, float end, const std::string &text )
 	if(  !captions.empty()  &&  captions.back().end > start  ) {
 		captions.back().end = start;
 	}
-	caption_t caption = { start, end, break_lines( text ) };
+	// narrow portrait films get shorter lines
+	caption_t caption = { start, end, break_lines( text, script.is_portrait() ? 24 : 46 ) };
 	captions.push_back( caption );
 }
 
@@ -1146,9 +1166,20 @@ bool recorder_t::wait_for_shot( const shot_t &shot, target_t &target, std::strin
 			return parse_error( error, shot.line, "this wait needs at=convoy:..." );
 		}
 	}
+	// a fixed camera: until the convoy comes driving towards it
+	target_t look;
+	const bool for_look = !only_time  &&  !for_stop  &&  !shot.look.empty()  &&  find_target( welt, shot.look, look );
+	float last_distance = 1e9f;
 	int n = 0;
 	for(  ms = 0;  ms < end;  ms += 200.0f  ) {
-		if(  !only_time  &&  is_on_map( target.cnv )
+		if(  for_look  &&  is_on_map( target.cnv )  ) {
+			const float distance = get_distance( get_convoi_pos( target.cnv ), look.pos );
+			if(  !target.cnv->is_loading()  &&  distance <= 6.0f  &&  distance < last_distance - 0.01f  ) {
+				break;
+			}
+			last_distance = distance;
+		}
+		else if(  !only_time  &&  is_on_map( target.cnv )
 			&&  (for_stop ? target.cnv->is_loading() : get_distance( get_convoi_pos( target.cnv ), place.pos ) <= near_tiles)  ) {
 			break;
 		}
@@ -1189,15 +1220,15 @@ bool recorder_t::start_video( std::string &error )
 }
 
 
-/// @param base name of the film without folder
-static std::string get_caption_filter( const std::string &base )
+/// @param base name of the film without folder @param portrait smaller letters for the narrow picture
+static std::string get_caption_filter( const std::string &base, bool portrait )
 {
 	std::string filter = base + ".srt";
 	replace_all( filter, ":", "\\\\:" );
 	replace_all( filter, ",", "\\\\," );
 	replace_all( filter, "[", "\\\\[" );
 	replace_all( filter, "]", "\\\\]" );
-	return "subtitles=" + filter;
+	return "subtitles=" + filter + (portrait ? ":force_style='FontSize=11,MarginV=60'" : "");
 }
 
 
@@ -1215,7 +1246,15 @@ bool film_t::add_captions( const std::string &name, std::string &error )
 	std::vector<std::string> args( start, start + lengthof(start) );
 	args.push_back( base + ".mp4" );
 	args.push_back( "-vf" );
-	args.push_back( get_caption_filter( base ) );
+	// the size of the film is in its script
+	std::string script_text;
+	int width = 16, height = 9;
+	read_file( name + ".txt", script_text );
+	const size_t size_pos = script_text.find( "size " );
+	if(  size_pos != std::string::npos  ) {
+		sscanf( script_text.c_str() + size_pos + 5, "%dx%d", &width, &height );
+	}
+	args.push_back( get_caption_filter( base, height > width ) );
 	const char *codec[] = { "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-c:a", "copy" };
 	args.insert( args.end(), codec, codec + lengthof(codec) );
 	// an older film with captions stays, until the new one is complete
@@ -1302,7 +1341,7 @@ bool recorder_t::finish_video( std::string &error )
 		}
 		if(  !text.empty()  &&  script.captions  ) {
 			args.push_back( "-vf" );
-			args.push_back( get_caption_filter( base ) );
+			args.push_back( get_caption_filter( base, script.is_portrait() ) );
 		}
 		const char *codec[] = { "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart" };
 		args.insert( args.end(), codec, codec + lengthof(codec) );
@@ -1318,6 +1357,12 @@ bool recorder_t::finish_video( std::string &error )
 			dr_remove( srt.c_str() );
 			dr_remove( lines_file.c_str() );
 		}
+		else {
+			write_chapters();
+			if(  script.clips  ) {
+				cut_clips( folder, base );
+			}
+		}
 	}
 	if(  !ok  ) {
 		std::string log;
@@ -1328,6 +1373,60 @@ bool recorder_t::finish_video( std::string &error )
 	dr_remove( wav.c_str() );
 	dr_remove( get_temp( "_log.txt" ).c_str() );
 	return ok;
+}
+
+
+/// "0:00 Name" for the description of a video: YouTube needs 0:00 first, and at least 10 seconds for each
+void recorder_t::write_chapters() const
+{
+	std::string text;
+	float last = -100;
+	for(  uint i = 0;  i < chapters.size();  i++  ) {
+		if(  chapters[i].start - last < 10.0f  ||  chapters[i].label.empty()  ) {
+			continue;
+		}
+		const int t = i == 0 ? 0 : (int)chapters[i].start;
+		char buf[32];
+		sprintf( buf, "%d:%02d ", t / 60, t % 60 );
+		text += buf + chapters[i].label + "\n";
+		last = t;
+	}
+	const std::string file = name + film_t::CHAPTERS_SUFFIX;
+	if(  text.empty()  ) {
+		dr_remove( file.c_str() );
+	}
+	else {
+		film_t::write_file( file, text );
+	}
+}
+
+
+/// each shot as a film of its own, without the fade from the shot before
+void recorder_t::cut_clips( const std::string &folder, const std::string &base ) const
+{
+	for(  uint i = 0;  i < chapters.size();  i++  ) {
+		const float start = chapters[i].start + chapters[i].fade;
+		const float end = i + 1 < chapters.size() ? chapters[i + 1].start : get_time();
+		if(  end - start < 0.5f  ) {
+			continue;
+		}
+		char from[32], length[32], clip[32];
+		sprintf( from, "%.3f", start );
+		sprintf( length, "%.3f", end - start );
+		sprintf( clip, "_clip%02u.mp4", i + 1 );
+		const char *args_list[] = { "ffmpeg", "-y", "-loglevel", "error", "-ss", from, "-i" };
+		std::vector<std::string> args( args_list, args_list + lengthof(args_list) );
+		args.push_back( base + ".mp4" );
+		const char *rest[] = { "-t", length, "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart" };
+		args.insert( args.end(), rest, rest + lengthof(rest) );
+		args.push_back( base + clip );
+		child_process_t child;
+		if(  !child.start( args, folder, get_temp( "_clip_log.txt" ), false )  ||  wait_for_end( child ) != 0  ) {
+			film_t::add_note( "The clips of the shots could not be written." );
+			break;
+		}
+	}
+	dr_remove( get_temp( "_clip_log.txt" ).c_str() );
 }
 
 
@@ -1347,10 +1446,30 @@ bool recorder_t::record_shot( const shot_t &shot, bool first, int shot_number, s
 	if(  !shot.to.empty()  &&  !find_target( welt, shot.to, to )  ) {
 		return parse_error( error, shot.line, "cannot find " + shot.to );
 	}
+	target_t look;
+	if(  !shot.look.empty()  &&  !find_target( welt, shot.look, look )  ) {
+		return parse_error( error, shot.line, "cannot find " + shot.look );
+	}
 	visual_fx_t::set_settings( shot.fx );
 	welt->set_dirty();
 
 	const float start = get_time();
+	{
+		// the chapter is the caption, or the place
+		std::string label = fill_in( !shot.text.empty() ? shot.text : shot.say, from );
+		if(  label.empty()  ) {
+			label = from.name;
+		}
+		std::string cut;
+		for(  size_t pos = 0;  pos < label.size()  &&  get_text_width( cut ) < 50;  ) {
+			const size_t len = get_char_size( label, pos );
+			const char c = label[pos];
+			cut += c == '\n'  ||  c == '\r' ? std::string( " " ) : label.substr( pos, len );
+			pos += len;
+		}
+		chapter_t chapter = { start, first ? 0.0f : shot.fade, cut };
+		chapters.push_back( chapter );
+	}
 	float seconds = shot.seconds;
 	if(  !shot.say.empty()  ) {
 		seconds = fmaxf( seconds, speak( fill_in( shot.say, from ) ) );
@@ -1423,7 +1542,7 @@ bool recorder_t::record_shot( const shot_t &shot, bool first, int shot_number, s
 			continue;
 		}
 
-		view_pos_t pos = follow;
+		view_pos_t pos = shot.look.empty() ? follow : look.pos;
 		if(  !shot.to.empty()  ) {
 			if(  is_on_map( to.cnv )  ) {
 				to.pos = get_convoi_pos( to.cnv );
@@ -1508,6 +1627,7 @@ bool recorder_t::record( std::string &error )
 
 const char *const film_t::STOPPED = "Recording was stopped.";
 const char *const film_t::CAPTIONS_SUFFIX = "_jimaku.mp4";
+const char *const film_t::CHAPTERS_SUFFIX = "_chapters.txt";
 const char *const film_t::LINES_SUFFIX = "_serifu.txt";
 const char *const film_t::BACKUP_SAVE = "_film_backup.sve";
 const char *const film_t::OLD_BACKUP_SAVE = "_film_backup_old.sve";

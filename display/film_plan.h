@@ -27,6 +27,7 @@ class karte_t;
 	"A convoy is followed; 'to' moves the camera from 'at' to it. Quote the whole value, if a name has blanks: at=\"town:New Town\". " \
 	"zoom 0.125-4 (1 = original size, 0.4 = a whole town, 2 = a train; a-b changes it slowly), " \
 	"move=x,y in tiles on the screen, speed = game speed, fade = seconds, hour = light of the day (a-b changes it). " \
+	"look=tile:x,y keeps the camera at that place instead of following (with wait=: from when the convoy comes near). " \
 	"wait = run the game unseen before the shot, either seconds, or 'stop' until the convoy of 'at' is at a station, " \
 	"or until it is near a place like tile:x,y; only use places on its route. " \
 	"text = caption, say = a line of the narration, also shown as caption (the shot gets long enough to speak it); use one of both. " \
@@ -36,6 +37,7 @@ class karte_t;
 	"scene: mist, day, model, sunset, night, rain, fireworks, old; single effects with =0 or =1: " \
 	"tint shadows sparkle glow clouds mist particles reflections shafts lights rain fireworks; " \
 	"style = none, vivid, film, miniature, sepia. Lines of their own: 'captions 0' keeps the captions out of the picture (they are still in a .srt file), " \
+	"'clips 1' also saves each shot as a film of its own, 'size 1080x1920' makes a portrait film, " \
 	"'voice N' speaks the narration at once with the VOICEVOX speaker N, otherwise the player adds the voice later."
 
 
@@ -46,7 +48,7 @@ class karte_t;
 class film_plan_t
 {
 public:
-	enum kind_t { MIXED = 0, MAP, EVENTS, GROWTH, JOURNEY, MAX_KINDS };
+	enum kind_t { MIXED = 0, MAP, EVENTS, GROWTH, JOURNEY, RANKING, SPOTTING, MAX_KINDS };
 
 	struct request_t {
 		std::string wish;   // free text
@@ -56,6 +58,8 @@ public:
 		bool use_ai;
 		std::string saves;  // start of the names of the savegames for GROWTH
 		bool preview;
+		bool portrait; // 1080x1920 for short videos
+		bool clips;    // each shot also as a film of its own
 	};
 
 	/// Everything interesting on the map as text

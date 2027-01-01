@@ -2449,6 +2449,46 @@ film_convoy %s %s
 %s。%sを結んでいます。
 film_company %s %s
 %sをご紹介します。まずは%sから。
+film_kind_ranking
+ランキング
+film_kind_spotting
+走行シーン集
+film_w_portrait %s
+縦長: %s
+film_w_clips %s
+場面ごとの素材: %s
+film_ranking_convoys %s
+今年の稼ぎ頭 TOP%s！
+film_ranking_stations %s
+にぎわう駅 TOP%s！
+film_rank %s %s
+第%s位 %s
+film_rank_passengers %s
+（%s人）
+film_rank_profit %s
+（年間利益 %s）
+film_spot_bridge %s
+鉄橋を渡る %s。
+film_spot_water %s
+水辺を走る %s。
+film_spot_curve %s
+カーブを曲がる %s。
+film_spot_by %s
+%s が通ります。
+Not enough convoys or stations for a ranking, therefore the film shows the map.
+ランキングにするほど乗り物や駅がないので、マップを撮りました。
+No convoys on their way, therefore the film shows the map.
+走っている乗り物がないので、マップを撮りました。
+The clips of the shots could not be written.
+場面ごとの素材を書き出せませんでした。
+Portrait for short videos
+縦長（ショート動画用）
+1080x1920, for YouTube Shorts and similar.
+1080×1920 で撮ります。YouTube ショートなどに。
+Also each shot as a clip
+場面ごとの素材も書き出す
+Saves each shot as a film of its own (film0001_clip01.mp4 ...), to use them in a video editor.
+場面を1つずつ別の動画（film0001_clip01.mp4 など）にも保存します。編集ソフトで使えます。
 film_w_length %s
 長さ: %s秒
 film_w_kind %s

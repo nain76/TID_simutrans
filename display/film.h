@@ -36,6 +36,8 @@ public:
 	static const char *const LINES_SUFFIX;
 	/// The same film with captions in the picture
 	static const char *const CAPTIONS_SUFFIX;
+	/// "0:00 Name" lines for the description of a video
+	static const char *const CHAPTERS_SUFFIX;
 	/// the longest film, as the sum of the seconds of the shots
 	enum { MAX_SECONDS = 1800 };
 	static const char *const BACKUP_SAVE;
