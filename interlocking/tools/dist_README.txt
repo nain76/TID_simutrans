@@ -11,12 +11,15 @@ TID_simutrans（Simutrans OTRP v64.3.1 ベース） Windows 64bit 版
 ■ 入れ方
 1. sim-WinGDI-OTRP-TID.exe を Simutrans のフォルダ（今の exe と同じ所）に置く。
 2. interlocking_panel フォルダを、同じく Simutrans のフォルダに置く。
-3. ja_tsuiki フォルダの ja_tsuiki.bat をダブルクリックする。グラフィック・動画の画面の訳が
+3. script フォルダを、Simutrans のフォルダの script に上書きする。古いままだと、pak の tool フォルダの
+   スクリプトツールが選べない（選んでも虫眼鏡に戻る）。
+   ※ ランチャーで遊ぶ場合は、同期で元に戻る。サーバーの管理者がサーバー側で上書きして公開し直す。
+4. ja_tsuiki フォルダの ja_tsuiki.bat をダブルクリックする。グラフィック・動画の画面の訳が
    text\ja.tab の最後に足される（Simutrans のフォルダを聞かれたら、exe がある所を入れる）。
    何度実行しても二重にはならない（前に足した分を消してから足し直す）。ja.tab の控えも毎回作る。
    新しい版にしたら、新しい zip の ja_tsuiki.bat をもう一度実行する。ゲームは起動し直す。
    ※ ランチャーで遊ぶ場合は、同期で ja.tab が元に戻る。サーバーの管理者がサーバー側で実行して公開し直す。
-4. 動画を撮るなら film_helper.ps1 も exe と同じフォルダに置き、ffmpeg.exe も同じフォルダに置く
+5. 動画を撮るなら film_helper.ps1 も exe と同じフォルダに置き、ffmpeg.exe も同じフォルダに置く
    （ffmpeg は https://ffmpeg.org/download.html から）。
 
 ■ 使い方

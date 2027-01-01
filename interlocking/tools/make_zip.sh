@@ -12,6 +12,8 @@ rm -rf "$D" "$D.zip"
 mkdir -p "$D"
 cp build/win64/sim-WinGDI-OTRP-TID.exe "$D/"
 cp -r interlocking/panel "$D/interlocking_panel"
+# the base scripts of the game: with old ones no scripted tool (pak/tool/) can be selected
+cp -r simutrans/script "$D/script"
 cp interlocking/tools/il_cli.py simutrans/film_helper.ps1 "$D/"
 # only the added texts: the ja.tab of the repository lacks many texts of a full game
 T=${OTRP_TAG:-otrp-v64_3_1}  # the OTRP version this branch is based on
