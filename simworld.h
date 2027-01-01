@@ -923,6 +923,9 @@ public:
 	/// stops the game with interaction
 	void set_pause( bool );
 
+	/// the server admin paused the network game (nettool pause): all clients wait, joining does not resume it
+	bool server_admin_pause = false;
+
 	/// fix game speed 
 	/// only for network mode
 	bool is_game_speed_fixed() const { return fix_game_speed; }

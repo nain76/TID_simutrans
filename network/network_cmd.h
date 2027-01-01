@@ -120,6 +120,8 @@ public:
 		SRVC_UNLOCK_COMPANY   = 13,
 		SRVC_REMOVE_COMPANY   = 14,
 		SRVC_LOCK_COMPANY     = 15,
+		SRVC_PAUSE            = 16,
+		SRVC_RESUME           = 17,
 		SRVC_MAX
 	};
 

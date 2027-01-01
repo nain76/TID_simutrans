@@ -449,6 +449,12 @@ void usage()
 		"      force-sync\n"
 		"        Force server to send sync command in order to save & reload the game\n"
 		"\n"
+		"      pause\n"
+		"        Pause the game on the server and thus on all clients (joining does not resume it)\n"
+		"\n"
+		"      resume\n"
+		"        Resume the game paused by pause\n"
+		"\n"
 		"    Return codes:\n"
 		"      0 .. success\n"
 		"      1 .. server not reachable\n"
@@ -549,6 +555,8 @@ int main(int argc, char* argv[]) {
 		{"say",         true,  nwc_service_t::SRVC_ADMIN_MSG,       1, &say},
 		{"shutdown",    true,  nwc_service_t::SRVC_SHUTDOWN,        0, &simple_command},
 		{"force-sync",  true,  nwc_service_t::SRVC_FORCE_SYNC,      0, &simple_command},
+		{"pause",       true,  nwc_service_t::SRVC_PAUSE,           0, &simple_command},
+		{"resume",      true,  nwc_service_t::SRVC_RESUME,          0, &simple_command},
 		{"companies",      true,  nwc_service_t::SRVC_GET_COMPANY_LIST, 0, &simple_gettext_command},
 		{"info-company",   true,  nwc_service_t::SRVC_GET_COMPANY_INFO, 1, &simple_gettext_command},
 		{"unlock-company", true,  nwc_service_t::SRVC_UNLOCK_COMPANY,   1, &simple_command},

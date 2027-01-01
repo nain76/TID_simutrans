@@ -7549,7 +7549,8 @@ void karte_t::network_game_set_pause(bool pause_, uint32 syncsteps_)
 			}
 		}
 		else {
-			step_mode = FIX_RATIO;
+			// a server paused by the admin stays paused after a client joined
+			step_mode = env_t::server  &&  server_admin_pause ? PAUSE_FLAG|FIX_RATIO : FIX_RATIO;
 			reset_timer();
 			if(  !env_t::server  ) {
 				// allow server to run ahead the specified number of frames, plus an extra 50%. Better to catch up than be ahead.

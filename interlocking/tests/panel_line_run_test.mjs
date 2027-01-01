@@ -94,7 +94,8 @@ try {
 	});
 	check((await page.textContent("#networkTrains")).includes("列車はいません"), "the tracks of another company: no train in the list");
 	check(await page.$$eval("#lineMap .train", ts => ts.length > 0), "the line panel still shows the train");
-	await page.evaluate(() => { networkCompany = String(network.tiles[0].o); renderNetwork(); });
+	// the company of the tracks before one was made up (tiles[0] may be the made-up one, until the next refresh)
+	await page.evaluate(() => { networkCompany = String(window.madeUp.o); renderNetwork(); });
 	check(!(await page.textContent("#networkTrains")).includes("列車はいません"), "its own company's tracks: the train is listed");
 	await page.evaluate(() => { networkCompany = ""; renderNetwork(); });
 	if (shots) await page.screenshot({ path: path.join(shots, "line_run_2_train.png") });

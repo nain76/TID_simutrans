@@ -457,8 +457,8 @@ bool nwc_join_t::execute(karte_t *welt)
 					network_send_all(nws, false);
 					pending_join_client = packet->get_sender();
 					DBG_MESSAGE( "nwc_join_t::execute", "pending_join_client now %i", pending_join_client);
-					// unpause world
-					if (welt->is_paused()) {
+					// unpause world (not when the admin paused it)
+					if (welt->is_paused()  &&  !welt->server_admin_pause) {
 						welt->set_pause(false);
 					}
 				}
@@ -1410,6 +1410,18 @@ bool nwc_service_t::execute(karte_t *welt)
 
 		case SRVC_SHUTDOWN: {
 			welt->stop( true );
+			break;
+		}
+
+		case SRVC_PAUSE:
+		case SRVC_RESUME: {
+			// the clients only step as far as the server: stopping the server stops everyone
+			const bool pause = flag == SRVC_PAUSE;
+			welt->server_admin_pause = pause;
+			welt->set_pause( pause );
+			nwc_chat_t* nwchat = new nwc_chat_t( pause ? "Server: the game is paused. / サーバーが一時停止しました" : "Server: the game goes on. / サーバーが再開しました", 1, "Admin" );
+			network_send_all( nwchat, false );
+			dbg->warning( "nwc_service_t::execute", pause ? "admin paused the game" : "admin resumed the game" );
 			break;
 		}
 
