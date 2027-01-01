@@ -29,6 +29,9 @@ private:
 #endif
 
 public:
+	/// Prints a line of UTF-8 text (the console of Windows shows it in its own code page otherwise)
+	static void print_line( const char *text );
+
 	child_process_t();
 	~child_process_t();
 

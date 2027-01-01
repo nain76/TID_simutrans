@@ -6,6 +6,7 @@
 #include "film_plan.h"
 
 #include <algorithm>
+#include <math.h>
 #include <map>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,6 +116,14 @@ static std::vector<halthandle_t> get_halts()
 	FOR( vector_tpl<halthandle_t>, const halt, haltestelle_t::get_alle_haltestellen() ) {
 		if(  halt.is_bound()  &&  get_passengers( halt ) > 0  ) {
 			list.push_back( halt );
+		}
+	}
+	if(  list.empty()  ) {
+		// a new map: the stations without passengers, rather than none
+		FOR( vector_tpl<halthandle_t>, const halt, haltestelle_t::get_alle_haltestellen() ) {
+			if(  halt.is_bound()  ) {
+				list.push_back( halt );
+			}
 		}
 	}
 	std::stable_sort( list.begin(), list.end(), compare_halt );
@@ -330,8 +339,66 @@ static bool contains( const std::string &text, const char *words )
 }
 
 
-/// words for the kind CHANGES
-#define CHANGE_WORDS "断面|最近の変化|変わったところ|変わった所|新しくできた|できたもの|この1週間|この一週間|この1か月|この一か月|changes"
+// ---------------------------------------------------------------- words of the wish (also listed for the player by get_word_list)
+
+#define MAP_WORDS       "マップ紹介|マップを紹介|マップ全体|全体を紹介|全体紹介|街を紹介|街めぐり|街巡り|まちめぐり|案内|ツアー|map tour|overview"
+#define EVENT_WORDS     "ハイライト|できごと|出来事|ニュース|開業|記念|話題|トピック|highlight|news"
+#define GROWTH_WORDS    "タイムラプス|発展|移り変わり|成長|変遷|歴史|今昔|変化|time lapse|timelapse|growth"
+#define JOURNEY_WORDS   "前面展望|展望|始発|終点|車窓|乗って|乗車|追いかけ|追っかけ|追跡|密着|journey"
+#define RANKING_WORDS   "ランキング|TOP|トップ|ベスト|順位|稼ぎ頭|番付|ranking"
+#define SPOTTING_WORDS  "走行シーン|走行写真|撮り鉄|通過|名所|絶景|鉄橋|橋梁|spotting"
+#define CHANGE_WORDS    "断面|最近の変化|変わったところ|変わった所|新しくできた|できたもの|この1週間|この一週間|この1か月|この一か月|比較|changes"
+#define MIST_WORDS      "朝|早朝|もや|霧|朝焼け|morning|mist"
+#define DAY_WORDS       "昼|日中|晴|青空|快晴|noon|sunny"
+#define MODEL_WORDS     "ジオラマ|ミニチュア|模型|miniature|diorama"
+#define SUNSET_WORDS    "夕|日没|黄昏|たそがれ|マジックアワー|sunset|evening|dusk"
+#define NIGHT_WORDS     "夜|深夜|ナイト|night"
+#define RAIN_WORDS      "雨|梅雨|rain"
+#define FIREWORK_WORDS  "花火|祭|firework"
+#define OLD_WORDS       "昔|レトロ|セピア|懐かし|昭和|retro|sepia"
+#define END_WORDS       "最後|ラスト|締め|finally"
+#define PROMOTION_WORDS "PR|ＰＲ|宣伝|紹介|プロモーション|広告|アピール|CM|promotion|advert"
+#define SHIP_WORDS      "船|フェリー|汽船|港|ship"
+#define PLANE_WORDS     "飛行機|航空|空港|plane"
+#define ROAD_WORDS      "バス|トラック|自動車|bus|truck"
+#define TRAIN_WORDS     "列車|電車|新幹線|鉄道|汽車|機関車|train"
+#define STATION_FOCUS   "駅を中心|駅を多め|駅多め|駅メイン|駅の様子|駅めぐり|ホーム|ターミナル|乗り換え|stations"
+#define TRAIN_FOCUS     "列車を中心|列車多め|列車メイン|電車多め|車両|編成を|走る|走り|trains"
+#define TOWN_FOCUS      "街を中心|街多め|街並み|町並み|都市|ビル|景色|風景|夜景|city|scenery"
+#define WIDE_WORDS      "俯瞰|空撮|全景|引き|遠く|広く|遠景|wide|aerial"
+#define CLOSE_WORDS     "アップ|寄り|近く|大きく|間近|close"
+#define SLOW_WORDS      "ゆっくり|じっくり|のんびり|まったり|落ち着いた|slow"
+#define FAST_WORDS      "テンポよく|テンポ良く|次々|短く|サクサク|スピーディ|疾走感|fast"
+#define PORTRAIT_WORDS  "縦長|縦型|縦動画|縦画面|スマホ向け|ショート|shorts|Shorts|TikTok|リール|vertical"
+#define CLIPS_WORDS     "素材|クリップ|切り出し|clips"
+
+
+/// all words, which the wish understands, grouped
+std::string film_plan_t::get_word_list()
+{
+	static const struct { const char *label, *words; } groups[] = {
+		{ "film_kind_map", MAP_WORDS }, { "film_kind_events", EVENT_WORDS }, { "film_kind_growth", GROWTH_WORDS },
+		{ "film_kind_journey", JOURNEY_WORDS }, { "film_kind_ranking", RANKING_WORDS }, { "film_kind_spotting", SPOTTING_WORDS },
+		{ "film_kind_changes", CHANGE_WORDS },
+		{ "film_wl_promotion", PROMOTION_WORDS },
+		{ "film_wl_mist", MIST_WORDS }, { "film_wl_day", DAY_WORDS }, { "film_wl_model", MODEL_WORDS }, { "film_wl_sunset", SUNSET_WORDS },
+		{ "film_wl_night", NIGHT_WORDS }, { "film_wl_rain", RAIN_WORDS }, { "film_wl_fireworks", FIREWORK_WORDS }, { "film_wl_old", OLD_WORDS },
+		{ "film_wl_end", END_WORDS },
+		{ "film_wl_stations", STATION_FOCUS }, { "film_wl_trains", TRAIN_FOCUS }, { "film_wl_towns", TOWN_FOCUS },
+		{ "film_wl_train", TRAIN_WORDS }, { "film_wl_road", ROAD_WORDS }, { "film_wl_ship", SHIP_WORDS }, { "film_wl_plane", PLANE_WORDS },
+		{ "film_wl_wide", WIDE_WORDS }, { "film_wl_close", CLOSE_WORDS }, { "film_wl_slow", SLOW_WORDS }, { "film_wl_fast", FAST_WORDS },
+		{ "film_wl_portrait", PORTRAIT_WORDS }, { "film_wl_clips", CLIPS_WORDS }
+	};
+	std::string text = std::string( translator::translate( "film_wl_names" ) ) + "\n";
+	for(  uint i = 0;  i < lengthof(groups);  i++  ) {
+		std::string words = groups[i].words;
+		for(  size_t pos;  (pos = words.find( '|' )) != std::string::npos;  ) {
+			words.replace( pos, 1, ", " );
+		}
+		text += std::string( "- " ) + translator::translate( groups[i].label ) + ": " + words + "\n";
+	}
+	return text;
+}
 
 
 /// "30秒", "1分半", "2 min", @returns 0 if there is no time
@@ -706,6 +773,119 @@ static bool add_changes( writer_t &w, std::vector<film_compare_t::change_t> chan
 }
 
 
+/// a place named in the wish, and how far around it belongs to it
+struct area_t { koord pos; int radius; };
+
+static bool in_areas( const std::vector<area_t> &areas, koord pos, int more = 0 )
+{
+	for(  uint i = 0;  i < areas.size();  i++  ) {
+		if(  koord_distance( areas[i].pos, pos ) <= areas[i].radius + more  ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+/**
+ * A film for a company: stations spread over its whole network (the busiest first, then always the one
+ * farthest from the chosen ones), shown from one end of the network to the other, each with a convoy
+ * or a town nearby. So a long line shows all its regions, not only one.
+ */
+static bool add_company_tour( writer_t &w, karte_t *welt, const player_t *company, const std::vector<halthandle_t> &halts,
+	const std::vector<convoihandle_t> &convois, int seconds, float time, int focus )
+{
+	const uint regions = min( (uint)min( halts.size(), (size_t)8 ), (uint)clamp( (int)((seconds - 2 * time) / (2 * time)), 2, 8 ) );
+	if(  regions < 2  ) {
+		return false;
+	}
+	std::vector<halthandle_t> chosen( 1, halts[0] );
+	while(  chosen.size() < regions  ) {
+		halthandle_t best;
+		float best_score = -1;
+		for(  uint i = 0;  i < halts.size();  i++  ) {
+			if(  std::find( chosen.begin(), chosen.end(), halts[i] ) != chosen.end()  ) {
+				continue;
+			}
+			int nearest = 0x7FFFFFFF;
+			for(  uint j = 0;  j < chosen.size();  j++  ) {
+				nearest = min( nearest, (int)koord_distance( halts[i]->get_basis_pos(), chosen[j]->get_basis_pos() ) );
+			}
+			// far away, and a little the busy ones
+			const float score = nearest * (1.0f + log10f( 1.0f + (float)get_passengers( halts[i] ) ) / 8.0f);
+			if(  score > best_score  ) {
+				best_score = score;
+				best = halts[i];
+			}
+		}
+		if(  !best.is_bound()  ) {
+			break;
+		}
+		chosen.push_back( best );
+	}
+	// from one end of the network to the other
+	koord lo( 0x7FFF, 0x7FFF ), hi( -1, -1 );
+	for(  uint i = 0;  i < chosen.size();  i++  ) {
+		const koord p = chosen[i]->get_basis_pos();
+		lo = koord( min( lo.x, p.x ), min( lo.y, p.y ) );
+		hi = koord( max( hi.x, p.x ), max( hi.y, p.y ) );
+	}
+	const bool along_x = hi.x - lo.x >= hi.y - lo.y;
+	std::sort( chosen.begin(), chosen.end(), [&]( const halthandle_t &a, const halthandle_t &b ) {
+		return along_x ? a->get_basis_pos().x < b->get_basis_pos().x : a->get_basis_pos().y < b->get_basis_pos().y;
+	} );
+	if(  w.get_random( 2 )  ) {
+		std::reverse( chosen.begin(), chosen.end() );
+	}
+
+	const std::string whole = get_tile( (lo + hi) / 2 );
+	const int size = max( hi.x - lo.x, hi.y - lo.y );
+	const char *overview = size > 200 ? "zoom=0.125-0.2" : size > 100 ? "zoom=0.2-0.3" : "zoom=0.3-0.45";
+	w.add_shot( time, whole, overview, format( "film_company_tour %s %s", film_plan_t::get_company_name( company ), get_number( halts.size() ) ) );
+
+	std::vector<convoihandle_t> used_convois;
+	std::vector<const stadt_t *> used_towns;
+	const float each = (seconds - 2 * time) / (2 * chosen.size());
+	for(  uint r = 0;  r < chosen.size();  r++  ) {
+		const koord here = chosen[r]->get_basis_pos();
+		// a convoy near this station, one not shown yet
+		convoihandle_t near_cnv;
+		int near_dist = 40;
+		for(  uint i = 0;  i < convois.size();  i++  ) {
+			const int d = koord_distance( convois[i]->front()->get_pos().get_2d(), here );
+			if(  d < near_dist  &&  std::find( used_convois.begin(), used_convois.end(), convois[i] ) == used_convois.end()  ) {
+				near_dist = d;
+				near_cnv = convois[i];
+			}
+		}
+		const stadt_t *town = welt->find_nearest_city( here );
+		if(  town  &&  (koord_distance( town->get_pos(), here ) > 20  ||  std::find( used_towns.begin(), used_towns.end(), town ) != used_towns.end())  ) {
+			town = NULL;
+		}
+		// stations and trains or towns, as the wish wants
+		const bool town_first = focus == 3  &&  town;
+		if(  town_first  ) {
+			add_town( w, town, each, false );
+			used_towns.push_back( town );
+		}
+		add_halt( w, chosen[r], each, false );
+		if(  !town_first  ) {
+			const bool show_town = town  &&  (focus == 3  ||  (focus != 2  &&  (r % 2 == 1  ||  !near_cnv.is_bound())));
+			if(  show_town  ) {
+				add_town( w, town, each, false );
+				used_towns.push_back( town );
+			}
+			else if(  near_cnv.is_bound()  ) {
+				add_convoi( w, welt, near_cnv, each, false );
+				used_convois.push_back( near_cnv );
+			}
+		}
+	}
+	w.add_shot( time, whole, size > 200 ? "zoom=0.2-0.125" : size > 100 ? "zoom=0.3-0.2" : "zoom=0.45-0.3", "" );
+	return true;
+}
+
+
 static uint add_growth( writer_t &w, const std::vector<std::string> &saves, const std::string &at, float time )
 {
 	for(  uint i = 0;  i < saves.size();  i++  ) {
@@ -761,13 +941,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	int kind = request.kind;
 	if(  kind == MIXED  ) {
 		static const char *kind_words[MAX_KINDS] = { "",
-			"マップ紹介|マップを紹介|全体を紹介|街を紹介|街めぐり|案内|map tour|overview",
-			"ハイライト|できごと|出来事|ニュース|開業|highlight|news",
-			"タイムラプス|発展|移り変わり|成長|変化|time lapse|timelapse|growth",
-			"前面展望|始発|終点|車窓|乗って|乗車|追いかけ|追跡|journey",
-			"ランキング|TOP|トップ|ベスト|順位|稼ぎ頭|ranking",
-			"走行シーン|撮り鉄|通過|名所|絶景|鉄橋|spotting",
-			CHANGE_WORDS };
+			MAP_WORDS, EVENT_WORDS, GROWTH_WORDS, JOURNEY_WORDS, RANKING_WORDS, SPOTTING_WORDS, CHANGE_WORDS };
 		size_t first = std::string::npos;
 		for(  int k = MAP;  k < MAX_KINDS;  k++  ) {
 			const size_t pos = find_words( rest, kind_words[k] );
@@ -783,9 +957,8 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 
 	// moods
 	static const struct { const char *id, *words; } moods[] = {
-		{ "mist", "朝|もや|霧|morning|mist" }, { "day", "昼|晴|青空|noon|sunny" }, { "model", "ジオラマ|ミニチュア|模型|miniature" },
-		{ "sunset", "夕|日没|sunset|evening" }, { "night", "夜|night" }, { "rain", "雨|rain" }, { "fireworks", "花火|祭|firework" },
-		{ "old", "昔|レトロ|セピア|懐かし|retro|sepia" }
+		{ "mist", MIST_WORDS }, { "day", DAY_WORDS }, { "model", MODEL_WORDS }, { "sunset", SUNSET_WORDS }, { "night", NIGHT_WORDS },
+		{ "rain", RAIN_WORDS }, { "fireworks", FIREWORK_WORDS }, { "old", OLD_WORDS }
 	};
 	// in the order of the wish
 	std::vector<std::pair<size_t, const char *> > wanted_moods;
@@ -807,7 +980,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		}
 		found.push_back( format( "film_w_mood %s", list ) );
 	}
-	if(  wanted_moods.size() == 1  &&  contains( rest, "最後|ラスト|締め|finally" )  ) {
+	if(  wanted_moods.size() == 1  &&  contains( rest, END_WORDS )  ) {
 		// only the end is told
 		w.add_scene( "day" );
 		w.add_scene( wanted_moods[0].second == std::string( "sunset" ) ? "mist" : "sunset" );
@@ -834,10 +1007,19 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		std::vector<halthandle_t> own_halts;
 		std::vector<convoihandle_t> own_convois;
 		std::vector<const stadt_t *> own_towns;
-		for(  uint i = 0;  i < halts.size();  i++  ) {
-			if(  halts[i]->get_owner() == company  ) {
-				own_halts.push_back( halts[i] );
-				const stadt_t *town = welt->find_nearest_city( halts[i]->get_basis_pos() );
+		// also its quiet stations: a new line has no passengers yet
+		std::vector<halthandle_t> all_halts;
+		FOR( vector_tpl<halthandle_t>, const halt, haltestelle_t::get_alle_haltestellen() ) {
+			if(  halt.is_bound()  ) {
+				all_halts.push_back( halt );
+			}
+		}
+		std::stable_sort( all_halts.begin(), all_halts.end(), compare_halt );
+		for(  uint i = 0;  i < all_halts.size();  i++  ) {
+			const halthandle_t &halt = all_halts[i];
+			if(  halt->get_owner() == company  ) {
+				own_halts.push_back( halt );
+				const stadt_t *town = welt->find_nearest_city( halt->get_basis_pos() );
 				if(  town  &&  std::find( own_towns.begin(), own_towns.end(), town ) == own_towns.end()  ) {
 					own_towns.push_back( town );
 				}
@@ -861,7 +1043,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		}
 	}
 	// a film to advertise: trains and stations rather than news
-	const bool promotion = company  ||  (kind != MAP  &&  contains( rest, "PR|ＰＲ|宣伝|紹介|プロモーション|広告|promotion|advert" ));
+	const bool promotion = company  ||  (kind != MAP  &&  contains( rest, PROMOTION_WORDS ));
 	if(  company  ) {
 		found.push_back( format( "film_w_company %s", film_plan_t::get_company_name( company ) ) );
 	}
@@ -896,7 +1078,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		}
 	}
 	const struct { const char *type, *words; } types[] = {
-		{ "ship", "船|フェリー|ship" }, { "plane", "飛行機|航空|plane" }, { "road", "バス|トラック|bus|truck" }, { "train", "列車|電車|新幹線|鉄道|train" }
+		{ "ship", SHIP_WORDS }, { "plane", PLANE_WORDS }, { "road", ROAD_WORDS }, { "train", TRAIN_WORDS }
 	};
 	for(  uint i = 0;  i < convois.size();  i++  ) {
 		const std::string name = convois[i]->get_internal_name();
@@ -931,6 +1113,62 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		}
 	}
 
+	// named towns and stations: the whole film stays there (their stations, the convoys serving them), unless nothing is there
+	std::vector<area_t> areas;
+	for(  uint i = 0;  i < wanted_towns.size();  i++  ) {
+		const koord lo = wanted_towns[i]->get_linksoben(), hi = wanted_towns[i]->get_rechtsunten();
+		const area_t a = { wanted_towns[i]->get_pos(), max( 8, (int)max( hi.x - lo.x, hi.y - lo.y ) / 2 + 2 ) };
+		areas.push_back( a );
+	}
+	for(  uint i = 0;  i < wanted_halts.size();  i++  ) {
+		const area_t a = { wanted_halts[i]->get_basis_pos(), 4 };
+		areas.push_back( a );
+	}
+	if(  !areas.empty()  ) {
+		std::vector<halthandle_t> near_halts( wanted_halts );
+		for(  uint i = 0;  i < halts.size();  i++  ) {
+			if(  in_areas( areas, halts[i]->get_basis_pos() )  &&  std::find( near_halts.begin(), near_halts.end(), halts[i] ) == near_halts.end()  ) {
+				near_halts.push_back( halts[i] );
+			}
+		}
+		std::vector<convoihandle_t> near_convois( wanted_convois );
+		for(  uint i = 0;  i < convois.size();  i++  ) {
+			bool serves = in_areas( areas, convois[i]->front()->get_pos().get_2d() );
+			const std::vector<halthandle_t> stops = get_stops( convois[i] );
+			for(  uint j = 0;  j < stops.size()  &&  !serves;  j++  ) {
+				serves = in_areas( areas, stops[j]->get_basis_pos() );
+			}
+			if(  serves  &&  std::find( near_convois.begin(), near_convois.end(), convois[i] ) == near_convois.end()  ) {
+				near_convois.push_back( convois[i] );
+			}
+		}
+		std::vector<const stadt_t *> near_towns( wanted_towns );
+		for(  uint i = 0;  i < towns.size();  i++  ) {
+			if(  in_areas( areas, towns[i]->get_pos() )  &&  std::find( near_towns.begin(), near_towns.end(), towns[i] ) == near_towns.end()  ) {
+				near_towns.push_back( towns[i] );
+			}
+		}
+		if(  !near_halts.empty()  ) {
+			halts = near_halts;
+		}
+		if(  !near_convois.empty()  ) {
+			// the ones stopping at a named station first
+			std::stable_sort( near_convois.begin() + wanted_convois.size(), near_convois.end(), [&]( const convoihandle_t &a, const convoihandle_t &b ) {
+				const std::vector<halthandle_t> sa = get_stops( a ), sb = get_stops( b );
+				bool at_a = false, at_b = false;
+				for(  uint j = 0;  j < wanted_halts.size();  j++  ) {
+					at_a |= std::find( sa.begin(), sa.end(), wanted_halts[j] ) != sa.end();
+					at_b |= std::find( sb.begin(), sb.end(), wanted_halts[j] ) != sb.end();
+				}
+				return at_a  &&  !at_b;
+			} );
+			convois = near_convois;
+		}
+		if(  !near_towns.empty()  ) {
+			towns = near_towns;
+		}
+	}
+
 	// the names, which were found
 	std::string names;
 	for(  uint i = 0;  i < wanted_towns.size();  i++  ) {
@@ -948,9 +1186,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 
 	// what to show more, how close, how fast
 	static const struct { const char *words; int focus; } focuses[] = {
-		{ "駅を中心|駅を多め|駅多め|駅メイン|駅の様子|ホーム|ターミナル|stations", 1 },
-		{ "列車を中心|列車多め|列車メイン|電車多め|車両|編成を|走る|trains", 2 },
-		{ "街を中心|街多め|街並み|都市|ビル|景色|風景|夜景|city|scenery", 3 }
+		{ STATION_FOCUS, 1 }, { TRAIN_FOCUS, 2 }, { TOWN_FOCUS, 3 }
 	};
 	int focus = 0;
 	std::string focus_word;
@@ -966,7 +1202,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	if(  focus  ) {
 		found.push_back( format( "film_w_focus %s", focus_word ) );
 	}
-	const std::string wide = find_word( rest, "俯瞰|空撮|全景|引き|遠く|広く|wide|aerial" ), close = find_word( rest, "アップ|寄り|近く|大きく|close" );
+	const std::string wide = find_word( rest, WIDE_WORDS ), close = find_word( rest, CLOSE_WORDS );
 	if(  !wide.empty()  ) {
 		w.zoom_factor = 0.6f;
 		found.push_back( format( "film_w_camera %s", wide ) );
@@ -975,7 +1211,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		w.zoom_factor = 1.5f;
 		found.push_back( format( "film_w_camera %s", close ) );
 	}
-	const std::string slow = find_word( rest, "ゆっくり|じっくり|のんびり|slow" ), fast = find_word( rest, "テンポよく|テンポ良く|次々|短く|サクサク|fast" );
+	const std::string slow = find_word( rest, SLOW_WORDS ), fast = find_word( rest, FAST_WORDS );
 	float shot_factor = 1.0f;
 	if(  !slow.empty()  ) {
 		shot_factor = 1.6f;
@@ -986,12 +1222,12 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		found.push_back( format( "film_w_tempo %s", fast ) );
 	}
 
-	const std::string portrait_word = find_word( rest, "縦長|縦型|縦動画|ショート|shorts|Shorts|TikTok|リール|vertical" );
+	const std::string portrait_word = find_word( rest, PORTRAIT_WORDS );
 	const bool portrait = request.portrait  ||  !portrait_word.empty();
 	if(  !portrait_word.empty()  ) {
 		found.push_back( format( "film_w_portrait %s", portrait_word ) );
 	}
-	const std::string clips_word = find_word( rest, "素材|クリップ|clips" );
+	const std::string clips_word = find_word( rest, CLIPS_WORDS );
 	const bool clips = request.clips  ||  !clips_word.empty();
 	if(  !clips_word.empty()  ) {
 		found.push_back( format( "film_w_clips %s", clips_word ) );
@@ -1030,9 +1266,26 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 
 	const std::string centre = wanted_towns.empty() ? "" : get_tile( wanted_towns[0]->get_pos() );
 	const std::vector<std::string> saves = get_saves( request.saves, max( 2, min( 30, seconds / 2 ) ) );
-	const std::vector<const message_t::node *> events = get_events( welt );
-	const convoihandle_t traveller = !wanted_convois.empty() ? wanted_convois[0] : !convois.empty() ? convois[w.get_random( min( 3, (int)convois.size() ) )] : convoihandle_t();
-	const std::string growth_at = !centre.empty() ? centre : !towns.empty() ? get_tile( towns[0]->get_pos() ) : "";
+	std::vector<const message_t::node *> events = get_events( welt );
+	if(  !areas.empty()  ||  company  ) {
+		std::vector<const message_t::node *> near;
+		for(  uint i = 0;  i < events.size();  i++  ) {
+			bool is_near = in_areas( areas, events[i]->pos, 6 );
+			for(  uint j = 0;  j < halts.size()  &&  !is_near  &&  company;  j++  ) {
+				is_near = koord_distance( halts[j]->get_basis_pos(), events[i]->pos ) <= 10;
+			}
+			if(  is_near  ) {
+				near.push_back( events[i] );
+			}
+		}
+		if(  !near.empty()  ) {
+			events = near;
+		}
+	}
+	const convoihandle_t traveller = !wanted_convois.empty() ? wanted_convois[0] : !convois.empty() ? convois[areas.empty() ? w.get_random( min( 3, (int)convois.size() ) ) : 0] : convoihandle_t();
+	// the named town or station, the company, or the largest town
+	const std::string growth_at = !centre.empty() ? centre : !wanted_halts.empty() ? get_tile( wanted_halts[0]->get_basis_pos() )
+		: company  &&  !halts.empty() ? get_tile( halts[0]->get_basis_pos() ) : !towns.empty() ? get_tile( towns[0]->get_pos() ) : "";
 
 	if(  kind == CHANGES  ) {
 		// the comparison is made by run_request() before, since loading changes the whole world
@@ -1053,6 +1306,27 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			}
 			else {
 				changes = own;
+			}
+		}
+		if(  !wanted_towns.empty()  ||  !wanted_halts.empty()  ) {
+			// only the changes of the named towns and stations
+			std::vector<film_compare_t::change_t> named;
+			for(  uint i = 0;  i < changes.size();  i++  ) {
+				bool is_named = false;
+				for(  uint j = 0;  j < wanted_towns.size();  j++  ) {
+					is_named |= changes[i].text.find( wanted_towns[j]->get_name() ) != std::string::npos;
+				}
+				for(  uint j = 0;  j < wanted_halts.size();  j++  ) {
+					is_named |= changes[i].text.find( wanted_halts[j]->get_name() ) != std::string::npos;
+				}
+				int x, y;
+				is_named |= sscanf( changes[i].at.c_str(), "tile:%d,%d", &x, &y ) == 2  &&  in_areas( areas, koord( x, y ) );
+				if(  is_named  ) {
+					named.push_back( changes[i] );
+				}
+			}
+			if(  !named.empty()  ) {
+				changes = named;
 			}
 		}
 		if(  add_changes( w, changes, film_compare_t::read_saves( comparison ), seconds )  ) {
@@ -1098,7 +1372,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		const uint count = min( by_station ? (uint)halts.size() : (uint)convois.size(), (uint)clamp( seconds / 6, 3, 5 ) );
 		if(  count >= 2  ) {
 			const float each = (seconds - time) / count;
-			w.add_shot( time, map_centre, "zoom=0.35-0.5", format( by_station ? "film_ranking_stations %s" : "film_ranking_convoys %s", get_number( count ) ) );
+			w.add_shot( time, areas.empty() ? map_centre : get_tile( areas[0].pos ), areas.empty() ? "zoom=0.35-0.5" : "zoom=0.5-0.7", format( by_station ? "film_ranking_stations %s" : "film_ranking_convoys %s", get_number( count ) ) );
 			for(  uint i = count;  i-- > 0;  ) {
 				if(  by_station  ) {
 					w.add_shot( each, get_tile( halts[i]->get_basis_pos() ), i == 0 ? "zoom=0.9-1.4" : "zoom=1.2-1.0",
@@ -1119,8 +1393,10 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		struct spot_t { convoihandle_t cnv; koord3d place, before; int score; };
 		std::vector<spot_t> spots;
 		const uint wanted = (uint)clamp( (int)(seconds / max( time, 8.0f )), 2, 12 );
-		for(  uint c = 0;  c < convois.size()  &&  c < 24  &&  spots.size() < wanted;  c++  ) {
-			const convoihandle_t cnv = convois[c];
+		// twice round: few convoys (e.g. at a named station) get more places on their way
+		const uint n = min( (uint)convois.size(), 24u );
+		for(  uint c = 0;  c < n * 2  &&  spots.size() < wanted;  c++  ) {
+			const convoihandle_t cnv = convois[c % n];
 			if(  strcmp( get_type( cnv ), "plane" ) == 0  ||  !cnv->get_vehicle_count()  ) {
 				continue;
 			}
@@ -1146,6 +1422,10 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 				const weg_t *way = gr->get_weg_nr( 0 );
 				if(  way  &&  ribi_t::is_bend( way->get_ribi_unmasked() )  ) {
 					score += 1;
+				}
+				if(  in_areas( areas, route->at( i ).get_2d(), 4 )  ) {
+					// at the named town or station
+					score += 3;
 				}
 				bool apart = true;
 				for(  uint j = 0;  j < spots.size();  j++  ) {
@@ -1181,6 +1461,12 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 		kind = MAP;
 	}
 
+	if(  company  &&  (kind == MIXED  ||  kind == MAP)  &&  areas.empty()  &&  wanted_convois.empty()  ) {
+		if(  add_company_tour( w, welt, company, halts, convois, seconds, time, focus )  ) {
+			return w.finish();
+		}
+	}
+
 	// first the wishes, then the usual sights
 	const bool has_wish = !wanted_towns.empty()  ||  !wanted_halts.empty()  ||  !wanted_convois.empty();
 	uint town = 0, halt = 0, convoi = 0, event = 0;
@@ -1205,17 +1491,17 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			format( "film_overview %s %s", get_number( towns.size() ), get_number( convois.size() ) ) );
 	}
 	else if(  wanted_towns.empty()  &&  !towns.empty()  &&  !has_wish  ) {
-		add_town( w, towns[0], time, true );
+		add_town( w, towns[0], time, areas.empty() );
 		town = 1;
 	}
 	// not always the same sights in the same order
 	const uint shift = w.get_random( 3 );
 	for(  uint i = 0;  w.seconds < end - 2  &&  i < max( wanted_towns.size(), max( wanted_halts.size(), wanted_convois.size() ) );  i++  ) {
 		if(  i < wanted_towns.size()  ) {
-			add_town( w, wanted_towns[i], time, !towns.empty()  &&  wanted_towns[i] == towns[0]  &&  !company );
+			add_town( w, wanted_towns[i], time, !towns.empty()  &&  wanted_towns[i] == towns[0]  &&  !company  &&  areas.empty() );
 		}
 		if(  i < wanted_halts.size()  &&  w.seconds < end - 2  ) {
-			add_halt( w, wanted_halts[i], time, !halts.empty()  &&  wanted_halts[i] == halts[0]  &&  !company );
+			add_halt( w, wanted_halts[i], time, !halts.empty()  &&  wanted_halts[i] == halts[0]  &&  !company  &&  areas.empty() );
 		}
 		if(  i < wanted_convois.size()  &&  w.seconds < end - 2  ) {
 			add_convoi( w, welt, wanted_convois[i], time, !convois.empty()  &&  wanted_convois[i] == convois[0]  &&  convois[0]->get_jahresgewinn() > 0 );
@@ -1229,7 +1515,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			}
 			else {
 				const stadt_t *last = wanted_towns.empty() ? towns[0] : wanted_towns[0];
-				add_town( w, last, time, last == towns[0]  &&  !company );
+				add_town( w, last, time, last == towns[0]  &&  !company  &&  areas.empty() );
 			}
 			break;
 		}
@@ -1259,12 +1545,17 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 				}
 				break;
 			case 1:
-				if(  halt < halts.size()  &&  halt < 8  ) {
+				if(  !areas.empty()  &&  !halts.empty()  &&  halt >= halts.size()  ) {
+					// only a few stations at the named place: again, with another camera
+					add_halt( w, halts[halt % halts.size()], time, false );
+					halt++;
+				}
+				else if(  halt < halts.size()  &&  halt < 8  ) {
 					// the busiest one keeps its place, the others in another order each time
 					const uint others = max( 1, min( (int)halts.size(), 8 ) - 1 );
 					const uint h = halt == 0 ? 0 : 1 + (halt - 1 + shift) % others;
 					if(  h < halts.size()  &&  std::find( wanted_halts.begin(), wanted_halts.end(), halts[h] ) == wanted_halts.end()  ) {
-						add_halt( w, halts[h], time, h == 0  &&  !company );
+						add_halt( w, halts[h], time, h == 0  &&  !company  &&  areas.empty() );
 					}
 					halt++;
 				}
@@ -1279,7 +1570,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 					// a map without traffic only has towns
 					const stadt_t *next = towns[(town++ + (company ? 0 : shift)) % min( (int)towns.size(), 10 )];
 					if(  std::find( wanted_towns.begin(), wanted_towns.end(), next ) == wanted_towns.end()  ||  town > towns.size()  ||  (convois.empty()  &&  halts.empty())  ) {
-						add_town( w, next, time, next == towns[0]  &&  !company );
+						add_town( w, next, time, next == towns[0]  &&  !company  &&  areas.empty() );
 					}
 				}
 				break;

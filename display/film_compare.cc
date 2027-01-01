@@ -27,6 +27,7 @@
 #include "../dataobj/schedule.h"
 #include "../dataobj/translator.h"
 #include "../player/simplay.h"
+#include "../sys/child_process.h"
 #include "../sys/simsys.h"
 #include "../vehicle/simvehicle.h"
 
@@ -460,7 +461,7 @@ std::string film_compare_t::compare( karte_t *welt, const std::string &prefix, l
 			}
 			summaries[i] = summarize( welt );
 			film_t::write_file( get_summary_name( saves[i] ), summaries[i] );
-			printf( "film: summary of %s\n", saves[i].c_str() );
+			child_process_t::print_line( ("film: summary of " + saves[i]).c_str() );
 		}
 		if(  keep_game  ) {
 			if(  welt->load( backup.c_str() )  ) {

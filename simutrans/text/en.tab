@@ -1707,3 +1707,57 @@ No changes between the savegames, therefore the film shows the current map.
 No changes between the savegames, therefore the film shows the current map.
 Compare the savegames first (button in the window "Record a film").
 Compare the savegames first (button in the window "Record a film").
+Words for the wish
+Words for the wish
+Shows all words which the film understands. Names of towns, stations, companies and convoys also work.
+Shows all words which the film understands. Names of towns, stations, companies and convoys also work.
+film_wl_names
+Words of the wish (names of towns, stations, companies, convoys and lines also work: the film then stays with them)
+film_wl_promotion
+Promotion (with a company: a tour of its whole network)
+film_wl_mist
+Morning mist
+film_wl_day
+Day
+film_wl_model
+Miniature
+film_wl_sunset
+Sunset
+film_wl_night
+Night
+film_wl_rain
+Rain
+film_wl_fireworks
+Fireworks
+film_wl_old
+Old times
+film_wl_end
+Only the end in this mood
+film_wl_stations
+More stations
+film_wl_trains
+More trains
+film_wl_towns
+More towns
+film_wl_train
+Only trains
+film_wl_road
+Only road vehicles
+film_wl_ship
+Only ships
+film_wl_plane
+Only planes
+film_wl_wide
+Wide camera
+film_wl_close
+Close camera
+film_wl_slow
+Slow
+film_wl_fast
+Fast
+film_wl_portrait
+Portrait
+film_wl_clips
+Clips
+film_company_tour %s %s
+A tour of %s (%s stations)

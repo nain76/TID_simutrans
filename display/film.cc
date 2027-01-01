@@ -1647,7 +1647,7 @@ std::string film_t::notes;
 void film_t::add_note( const char *text )
 {
 	notes += std::string( translator::translate( text ) ) + "\n";
-	printf( "film: %s\n", text );
+	child_process_t::print_line( (std::string( "film: " ) + text).c_str() );
 }
 
 

@@ -2617,3 +2617,57 @@ No changes between the savegames, therefore the film shows the current map.
 セーブの間に変化が見つからないので、今のマップを撮ります。
 Compare the savegames first (button in the window "Record a film").
 先に「動画を撮る」の「断面を比べる」を押してください。
+Words for the wish
+使える言葉の一覧
+Shows all words which the film understands. Names of towns, stations, companies and convoys also work.
+希望文でわかる言葉を全部表示します。街・駅・会社・編成の名前も使えます。
+film_wl_names
+希望文でわかる言葉（街・駅・会社・編成・路線の名前も使えます。名前を書くと、その場所や会社を中心に撮ります）
+film_wl_promotion
+PR（会社名と一緒なら、その会社の路線全体をめぐる）
+film_wl_mist
+朝もや
+film_wl_day
+昼
+film_wl_model
+ジオラマ風
+film_wl_sunset
+夕方
+film_wl_night
+夜
+film_wl_rain
+雨
+film_wl_fireworks
+花火
+film_wl_old
+昔風
+film_wl_end
+最後だけその雰囲気（「最後は夜」など）
+film_wl_stations
+駅を多めに
+film_wl_trains
+列車を多めに
+film_wl_towns
+街を多めに
+film_wl_train
+列車だけ
+film_wl_road
+バス・トラックだけ
+film_wl_ship
+船だけ
+film_wl_plane
+飛行機だけ
+film_wl_wide
+引きのカメラ
+film_wl_close
+寄りのカメラ
+film_wl_slow
+ゆっくり
+film_wl_fast
+テンポよく
+film_wl_portrait
+縦長
+film_wl_clips
+場面ごとの素材
+film_company_tour %s %s
+%sの路線をめぐります（駅 %s か所）

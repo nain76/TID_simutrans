@@ -33,6 +33,11 @@ film_frame_t::film_frame_t() :
 	wish.set_text( wish_text, sizeof(wish_text) );
 	add_component( &wish, 2 );
 
+	words.init( button_t::roundbox | button_t::flexible, "Words for the wish" );
+	words.set_tooltip( "Shows all words which the film understands. Names of towns, stations, companies and convoys also work." );
+	words.add_listener( this );
+	add_component( &words, 2 );
+
 	new_component<gui_label_t>( "Kind of film" );
 	for(  int i = 0;  i < film_plan_t::MAX_KINDS;  i++  ) {
 		kind.new_component<gui_scrolled_list_t::const_text_scrollitem_t>( translator::translate( kinds[i] ), SYSCOL_TEXT );
@@ -159,6 +164,9 @@ bool film_frame_t::action_triggered( gui_action_creator_t *comp, value_t v )
 		if(  i >= 0  &&  i < (int)film_names.size()  ) {
 			film_plan_t::set_captions_request( film_names[i] );
 		}
+	}
+	else if(  comp == &words  ) {
+		create_win( new news_img( film_plan_t::get_word_list().c_str() ), w_info, magic_none );
 	}
 	else if(  comp == &compare  ) {
 		if(  saves_text[0] == 0  ) {

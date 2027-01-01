@@ -89,6 +89,8 @@ public:
 
 	/// Savegames of this pak whose names start with start, the oldest first, at most max_count spread over the whole time
 	static std::vector<std::string> get_saves( const std::string &start, uint max_count );
+	/// All words which the wish understands, as a list for the player
+	static std::string get_word_list();
 	/// The name of the company without the names of the players in brackets
 	static std::string get_company_name( const player_t *player );
 };

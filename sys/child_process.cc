@@ -388,3 +388,17 @@ void child_process_t::detach()
 }
 
 #endif
+
+
+void child_process_t::print_line( const char *text )
+{
+#ifdef _WIN32
+	static bool utf8 = false;
+	if(  !utf8  ) {
+		SetConsoleOutputCP( CP_UTF8 );
+		utf8 = true;
+	}
+#endif
+	printf( "%s\n", text );
+	fflush( stdout );
+}

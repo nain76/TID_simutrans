@@ -27,7 +27,7 @@ private:
 	gui_textinput_t wish, saves;
 	gui_combobox_t kind, films;
 	gui_numberinput_t seconds;
-	button_t compare, narration, use_ai, portrait, clips, preview, record, edit_captions, add_captions;
+	button_t words, compare, narration, use_ai, portrait, clips, preview, record, edit_captions, add_captions;
 	std::vector<std::string> film_names;
 	uint32 request_count;
 
