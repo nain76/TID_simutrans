@@ -1163,7 +1163,7 @@ static const tool_def_t TOOL_DEFS[] = {
 		"{\"type\":\"object\","
 		 "\"properties\":{"
 		   "\"wish\":{\"type\":\"string\",\"description\":\"moods, names, length\"},"
-		   "\"kind\":{\"type\":\"integer\",\"description\":\"0 mixed, 1 map, 2 news, 3 growth, 4 journey, 5 ranking, 6 train spotting\"},"
+		   "\"kind\":{\"type\":\"integer\",\"description\":\"0 mixed, 1 map, 2 news, 3 growth, 4 journey, 5 ranking, 6 train spotting, 7 changes between the savegames (see compare_saves)\"},"
 		   "\"seconds\":{\"type\":\"integer\"},"
 		   "\"narration\":{\"type\":\"boolean\"},"
 		   "\"saves\":{\"type\":\"string\",\"description\":\"start of the names of older savegames\"}"
@@ -1180,7 +1180,7 @@ static const tool_def_t TOOL_DEFS[] = {
 		"compare_saves",
 		"Compare savegames of the same map taken at different times (e.g. daily snapshots of a server): "
 		"new stations, lines and companies with the date they appeared, growing towns, busier stations. "
-		"Returns lines 'change score= at= load= from= text=' (the most interesting first; at can be used in a film script, "
+		"Returns lines 'change score= kind= at= load= from= text=' (the most interesting first; at can be used in a film script, "
 		"load is the savegame after the change, from the one before) and a summary of each savegame. "
 		"Each savegame is loaded once (the game returns to the current one), later calls use stored summaries. "
 		"Loading is not possible in network games.",
@@ -1388,7 +1388,7 @@ std::string mcp_tools::tools_call(const std::string &name,
 			return text_content("world not ready");
 		}
 		std::string error;
-		const std::string result = film_compare_t::compare(welt, mcp_server_t::json_get_string(args_json, "prefix"), true, error);
+		const std::string result = film_compare_t::compare(welt, mcp_server_t::json_get_string(args_json, "prefix"), film_compare_t::KEEP_GAME, error);
 		return text_content(result.empty() ? "error: " + error : result);
 	}
 

@@ -22,7 +22,7 @@ static sint32 film_seconds = 30;
 static int film_kind = 0;
 static bool film_narration = false, film_use_ai = false, film_portrait = false, film_clips = false;
 
-static const char *kinds[film_plan_t::MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey", "film_kind_ranking", "film_kind_spotting" };
+static const char *kinds[film_plan_t::MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey", "film_kind_ranking", "film_kind_spotting", "film_kind_changes" };
 
 film_frame_t::film_frame_t() :
 	gui_frame_t( translator::translate("Record a film") )

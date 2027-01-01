@@ -6,6 +6,7 @@
 #include "film_plan.h"
 
 #include <algorithm>
+#include <map>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -274,6 +275,15 @@ std::string film_plan_t::get_facts( karte_t *welt, const std::string &saves )
 		for(  uint i = 0;  i < names.size();  i++  ) {
 			text += names[i] + "\n";
 		}
+		// the changes, if they were compared before (this loads nothing)
+		std::string error;
+		const std::vector<film_compare_t::change_t> changes = film_compare_t::read_changes( film_compare_t::compare( welt, saves, film_compare_t::NO_LOAD, error ) );
+		if(  !changes.empty()  ) {
+			text += "changes between these savegames (the most interesting first; at = place, from = savegame before, load = savegame after):\n";
+			for(  uint i = 0;  i < changes.size()  &&  i < 15;  i++  ) {
+				text += changes[i].text + "; " + changes[i].kind + "; at=" + changes[i].at + "; from=" + changes[i].from + "; load=" + changes[i].load + "\n";
+			}
+		}
 	}
 	return text;
 }
@@ -318,6 +328,10 @@ static bool contains( const std::string &text, const char *words )
 {
 	return find_words( text, words ) != std::string::npos;
 }
+
+
+/// words for the kind CHANGES
+#define CHANGE_WORDS "断面|最近の変化|変わったところ|変わった所|新しくできた|できたもの|この1週間|この一週間|この1か月|この一か月|changes"
 
 
 /// "30秒", "1分半", "2 min", @returns 0 if there is no time
@@ -652,6 +666,46 @@ static void add_event( writer_t &w, const message_t::node *event, float time )
 }
 
 
+/// the best changes in the order of time, each where it happened, with the picture before and after it
+static bool add_changes( writer_t &w, std::vector<film_compare_t::change_t> changes, const std::vector<std::pair<std::string, std::string> > &saves, int seconds )
+{
+	if(  changes.empty()  ||  saves.size() < 2  ) {
+		return false;
+	}
+	const uint count = min( (uint)changes.size(), (uint)clamp( seconds / 8, 2, 6 ) );
+	changes.resize( count );
+	// in the order of time
+	std::map<std::string, uint> order;
+	for(  uint i = 0;  i < saves.size();  i++  ) {
+		order[saves[i].first] = i;
+	}
+	std::stable_sort( changes.begin(), changes.end(), [&]( const film_compare_t::change_t &a, const film_compare_t::change_t &b ) { return order[a.load] < order[b.load]; } );
+
+	const float title = 3.0f, each = (seconds - title) / count;
+	const bool wide = changes[0].kind == "town"  ||  changes[0].kind == "new_town";
+	w.add_shot( title, changes[0].at, "load=\"" + saves.front().first + "\" zoom=" + (wide ? "0.35-0.5" : "0.5-0.8") + " scene=day chapter=-",
+		format( "film_changes_title %s %s", saves.front().second, saves.back().second ) );
+	for(  uint i = 0;  i < count;  i++  ) {
+		const film_compare_t::change_t &c = changes[i];
+		const bool town = c.kind == "town"  ||  c.kind == "new_town";
+		const std::string zoom = town ? " zoom=0.5" : c.kind == "company" ? " zoom=0.8" : " zoom=1.2";
+		if(  c.at.compare( 0, 7, "convoy:" ) == 0  ) {
+			w.add_shot( each, c.at, "load=\"" + c.load + "\" wait=4 zoom=1.6-2", c.text );
+		}
+		else if(  !c.from.empty()  &&  c.from != c.load  ) {
+			// the same camera and light before and after, the fade shows the change
+			// the chapter starts with the picture before
+			w.add_shot( each * 0.4f, c.at, "load=\"" + c.from + "\"" + zoom + " scene=day particles=0 clouds=0 chapter=\"" + c.text + "\"", format( "film_changes_before %s", "{date}" ) );
+			w.add_shot( each * 0.6f, c.at, "load=\"" + c.load + "\"" + zoom + " scene=day particles=0 clouds=0 chapter=-", c.text );
+		}
+		else {
+			w.add_shot( each, c.at, "load=\"" + c.load + "\"" + zoom, c.text );
+		}
+	}
+	return true;
+}
+
+
 static uint add_growth( writer_t &w, const std::vector<std::string> &saves, const std::string &at, float time )
 {
 	for(  uint i = 0;  i < saves.size();  i++  ) {
@@ -701,7 +755,7 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	else {
 		seconds = request.seconds;
 	}
-	static const char *kind_names[MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey", "film_kind_ranking", "film_kind_spotting" };
+	static const char *kind_names[MAX_KINDS] = { "film_kind_mixed", "film_kind_map", "film_kind_events", "film_kind_growth", "film_kind_journey", "film_kind_ranking", "film_kind_spotting", "film_kind_changes" };
 
 	// what kind of film? (the kind chosen in the window wins)
 	int kind = request.kind;
@@ -712,7 +766,8 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 			"タイムラプス|発展|移り変わり|成長|変化|time lapse|timelapse|growth",
 			"前面展望|始発|終点|車窓|乗って|乗車|追いかけ|追跡|journey",
 			"ランキング|TOP|トップ|ベスト|順位|稼ぎ頭|ranking",
-			"走行シーン|撮り鉄|通過|名所|絶景|鉄橋|spotting" };
+			"走行シーン|撮り鉄|通過|名所|絶景|鉄橋|spotting",
+			CHANGE_WORDS };
 		size_t first = std::string::npos;
 		for(  int k = MAP;  k < MAX_KINDS;  k++  ) {
 			const size_t pos = find_words( rest, kind_words[k] );
@@ -979,6 +1034,33 @@ std::string film_plan_t::make_script( karte_t *welt, const request_t &request )
 	const convoihandle_t traveller = !wanted_convois.empty() ? wanted_convois[0] : !convois.empty() ? convois[w.get_random( min( 3, (int)convois.size() ) )] : convoihandle_t();
 	const std::string growth_at = !centre.empty() ? centre : !towns.empty() ? get_tile( towns[0]->get_pos() ) : "";
 
+	if(  kind == CHANGES  ) {
+		// the comparison is made by run_request() before, since loading changes the whole world
+		std::string error;
+		const std::string comparison = request.saves.empty() ? std::string() : film_compare_t::compare( welt, request.saves, film_compare_t::NO_LOAD, error );
+		std::vector<film_compare_t::change_t> changes = film_compare_t::read_changes( comparison );
+		if(  company  ) {
+			// only the changes of this company
+			std::vector<film_compare_t::change_t> own;
+			const std::string name = film_plan_t::get_company_name( company );
+			for(  uint i = 0;  i < changes.size();  i++  ) {
+				if(  changes[i].text.find( name ) != std::string::npos  ) {
+					own.push_back( changes[i] );
+				}
+			}
+			if(  own.empty()  ) {
+				film_t::add_note( "No changes of this company, therefore the film shows all changes." );
+			}
+			else {
+				changes = own;
+			}
+		}
+		if(  add_changes( w, changes, film_compare_t::read_saves( comparison ), seconds )  ) {
+			return w.finish();
+		}
+		film_t::add_note( request.saves.empty() ? "Write the start of the names of the savegames first." : !error.empty() ? error.c_str() : "No changes between the savegames, therefore the film shows the current map." );
+		kind = MAP;
+	}
 	if(  kind == GROWTH  ) {
 		if(  saves.size() >= 2  &&  !growth_at.empty()  ) {
 			add_growth( w, saves, growth_at, seconds );
@@ -1226,7 +1308,9 @@ static std::string ask_ai( karte_t *welt, const film_plan_t::request_t &request,
 		"growth: the same place with the same camera and light in one savegame after the other (load=), two to three seconds each",
 		"journey: follow one convoy from the first to the last station (wait=stop, stops=, announce=)",
 		"ranking: the best convoys (or the busiest stations), from the last place to the first, with the place in the caption",
-		"train spotting: the camera stays at a nice place on the way (bridge, water, curve; look=tile:x,y) and a convoy drives through (wait=tile a few tiles before)"
+		"train spotting: the camera stays at a nice place on the way (bridge, water, curve; look=tile:x,y) and a convoy drives through (wait=tile a few tiles before)",
+		"changes: the changes between the savegames in the facts (new stations, lines, companies, growing towns), in the order of time; "
+		"show each place first in the savegame before (from=) and then after it (load=), with the same camera and light"
 	};
 	char seconds[32];
 	sprintf( seconds, "%d", request.seconds );
@@ -1402,7 +1486,7 @@ void film_plan_t::run_request( karte_t *welt )
 		const std::string prefix = pending_compare;
 		pending_compare.clear();
 		std::string error;
-		const std::string result = film_compare_t::compare( welt, prefix, true, error );
+		const std::string result = film_compare_t::compare( welt, prefix, film_compare_t::KEEP_GAME, error );
 		cbuffer_t buf;
 		if(  result.empty()  ) {
 			buf.printf( "%s\n%s", translator::translate( "The savegames were not compared:" ), translator::translate( error.c_str() ) );
@@ -1433,6 +1517,12 @@ void film_plan_t::run_request( karte_t *welt )
 		if(  dr_stat( (name + ".txt").c_str(), &info ) != 0  &&  dr_stat( (name + ".mp4").c_str(), &info ) != 0  ) {
 			break;
 		}
+	}
+
+	// a film of the changes needs the summaries of the savegames: loading them changes the whole world, so before anything else
+	if(  !request.saves.empty()  &&  !env_t::networkmode  &&  (request.kind == CHANGES  ||  (request.kind == MIXED  &&  contains( request.wish, CHANGE_WORDS )))  ) {
+		std::string error;
+		film_compare_t::compare( welt, request.saves, film_compare_t::KEEP_GAME, error );
 	}
 
 	srand( dr_time() );

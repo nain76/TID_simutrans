@@ -2605,3 +2605,15 @@ film_cmp_halt_use %s %s %s
 %sの利用 %s → %s 人/月
 film_cmp_best %s %s
 稼ぎ頭が %s から %s に交代
+film_kind_changes
+断面の変化
+film_changes_title %s %s
+%s〜%s の変化
+film_changes_before %s
+%s のころ
+No changes of this company, therefore the film shows all changes.
+この会社の変化が見つからないので、全部の変化を撮ります。
+No changes between the savegames, therefore the film shows the current map.
+セーブの間に変化が見つからないので、今のマップを撮ります。
+Compare the savegames first (button in the window "Record a film").
+先に「動画を撮る」の「断面を比べる」を押してください。

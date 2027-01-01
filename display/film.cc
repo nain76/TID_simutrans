@@ -42,6 +42,7 @@ struct shot_t {
 	float seconds;
 	std::string at, to, wait;
 	std::string look; // the camera stays there, e.g. a convoy drives through the picture
+	std::string chapter; // the name in the list of chapters, "-" for none
 	float zoom[2];
 	float hour[2];
 	float move[2]; // tiles to the right and down on the screen
@@ -197,6 +198,9 @@ static bool parse_shot( const std::vector<std::string> &keys, const std::vector<
 		}
 		else if(  key == "look"  ) {
 			shot.look = value;
+		}
+		else if(  key == "chapter"  ) {
+			shot.chapter = value;
 		}
 		else if(  key == "zoom"  ) {
 			ok = parse_range( value, 0.125f, 4, shot.zoom );
@@ -992,6 +996,7 @@ private:
 
 public:
 	bool has_loaded;
+	std::string last_load; // the savegame loaded for the shot before
 
 	recorder_t( karte_t *w, const film_script_t &s, const std::string &n, bool p, bool m ) :
 		welt( w ), script( s ), name( n ), preview( p ), mp4( m ), picture( (size_t)s.width * s.height * 3 ), number( 0 ),
@@ -1112,6 +1117,10 @@ bool film_t::is_own_pak( const std::string &save )
 bool recorder_t::load( const shot_t &shot, std::string &error )
 {
 	const std::string save = searchfolder_t::complete( shot.load, "sve" );
+	if(  save == last_load  ) {
+		// still the same game, e.g. the title and the first picture of a film of changes
+		return true;
+	}
 	if(  !film_t::is_own_pak( save )  ) {
 		return parse_error( error, shot.line, "cannot load " + shot.load + " (not found, or another pak)" );
 	}
@@ -1134,6 +1143,7 @@ bool recorder_t::load( const shot_t &shot, std::string &error )
 	}
 	has_loaded = true;
 	const bool ok = welt->load( (std::string( env_t::user_dir ) + SAVE_PATH_X + save).c_str() );
+	last_load = ok ? save : "";
 	// loading resets these
 	welt->get_viewport()->set_follow_convoi( convoihandle_t() );
 	visual_fx_t::hide_ui( true );
@@ -1454,9 +1464,9 @@ bool recorder_t::record_shot( const shot_t &shot, bool first, int shot_number, s
 	welt->set_dirty();
 
 	const float start = get_time();
-	{
+	if(  shot.chapter != "-"  ) {
 		// the chapter is the caption, or the place
-		std::string label = fill_in( !shot.text.empty() ? shot.text : shot.say, from );
+		std::string label = fill_in( !shot.chapter.empty() ? shot.chapter : !shot.text.empty() ? shot.text : shot.say, from );
 		if(  label.empty()  ) {
 			label = from.name;
 		}

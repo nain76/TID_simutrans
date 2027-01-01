@@ -29,6 +29,7 @@ class player_t;
 	"zoom 0.125-4 (1 = original size, 0.4 = a whole town, 2 = a train; a-b changes it slowly), " \
 	"move=x,y in tiles on the screen, speed = game speed, fade = seconds, hour = light of the day (a-b changes it). " \
 	"look=tile:x,y keeps the camera at that place instead of following (with wait=: from when the convoy comes near). " \
+	"chapter=\"Name\" names the chapter which starts with the shot (chapter=- for none; otherwise the caption). " \
 	"wait = run the game unseen before the shot, either seconds, or 'stop' until the convoy of 'at' is at a station, " \
 	"or until it is near a place like tile:x,y; only use places on its route. " \
 	"text = caption, say = a line of the narration, also shown as caption (the shot gets long enough to speak it); use one of both. " \
@@ -49,7 +50,7 @@ class player_t;
 class film_plan_t
 {
 public:
-	enum kind_t { MIXED = 0, MAP, EVENTS, GROWTH, JOURNEY, RANKING, SPOTTING, MAX_KINDS };
+	enum kind_t { MIXED = 0, MAP, EVENTS, GROWTH, JOURNEY, RANKING, SPOTTING, CHANGES, MAX_KINDS };
 
 	struct request_t {
 		std::string wish;   // free text

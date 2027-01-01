@@ -1803,7 +1803,7 @@ int simu_main(int argc, char** argv)
 	int exit_code = EXIT_SUCCESS;
 	if(  const char *compare_prefix = args.gimme_arg("-film_compare", 1)  ) {
 		std::string error;
-		const std::string result = film_compare_t::compare( welt, compare_prefix, false, error );
+		const std::string result = film_compare_t::compare( welt, compare_prefix, film_compare_t::LEAVE_LAST, error );
 		if(  result.empty()  ) {
 			fprintf( stderr, "film: %s\n", error.c_str() );
 			exit_code = EXIT_FAILURE;

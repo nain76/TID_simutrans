@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <map>
 #include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -196,12 +197,12 @@ static snapshot_t read_summary( const std::string &save, const std::string &text
 
 // ---------------------------------------------------------------- comparing
 
-struct change_t
+typedef film_compare_t::change_t change_t;
+
+static bool operator<( const change_t &a, const change_t &b )
 {
-	float score;
-	std::string at, load, from, text;
-	bool operator<( const change_t &o ) const { return score > o.score; }
-};
+	return a.score > b.score;
+}
 
 
 static std::string format( const char *key, const std::string &a = "", const std::string &b = "", const std::string &c = "", const std::string &d = "" )
@@ -278,6 +279,7 @@ static std::vector<change_t> get_changes( const std::vector<snapshot_t> &snaps )
 		c.at = get_tile( i->second.pos );
 		c.load = snaps[at].save;
 		c.from = snaps[at - 1].save;
+		c.kind = "halt";
 		c.text = format( "film_cmp_new_halt %s %s %s", get_date( snaps[at] ), get_company( last, i->second.owner ), i->first );
 		changes.push_back( c );
 	}
@@ -287,6 +289,7 @@ static std::vector<change_t> get_changes( const std::vector<snapshot_t> &snaps )
 			c.at = get_tile( i->second.pos );
 			c.load = last.save;
 			c.from = first.save;
+			c.kind = "closed";
 			c.text = format( "film_cmp_closed_halt %s %s", get_company( first, i->second.owner ), i->first );
 			changes.push_back( c );
 		}
@@ -302,6 +305,7 @@ static std::vector<change_t> get_changes( const std::vector<snapshot_t> &snaps )
 		c.at = get_tile( i->second.pos );
 		c.load = snaps[at].save;
 		c.from = snaps[at - 1].save;
+		c.kind = "line";
 		c.text = format( "film_cmp_new_line %s %s %s", get_date( snaps[at] ), get_company( last, i->second.owner ), i->first.substr( i->first.find( '\t' ) + 1 ) );
 		changes.push_back( c );
 	}
@@ -319,6 +323,7 @@ static std::vector<change_t> get_changes( const std::vector<snapshot_t> &snaps )
 			c.at = get_tile( main );
 			c.load = last.save;
 			c.from = snaps[at > 0 ? at - 1 : 0].save;
+			c.kind = "company";
 			c.text = format( "film_cmp_new_company %s %s", get_date( snaps[at] ), i->second.name );
 			changes.push_back( c );
 		}
@@ -328,6 +333,7 @@ static std::vector<change_t> get_changes( const std::vector<snapshot_t> &snaps )
 			c.at = get_tile( main );
 			c.load = last.save;
 			c.from = first.save;
+			c.kind = "convoys";
 			c.text = format( "film_cmp_convoys %s %s %s", i->second.name, number( old->second.convoys ), number( i->second.convoys ) );
 			changes.push_back( c );
 		}
@@ -343,12 +349,14 @@ static std::vector<change_t> get_changes( const std::vector<snapshot_t> &snaps )
 		if(  old == first.towns.end()  ) {
 			const int at = first_with( snaps, [&]( const snapshot_t &s ) { return s.towns.count( i->first ) > 0; } );
 			c.score = 4.0f;
+			c.kind = "new_town";
 			c.text = format( "film_cmp_new_town %s %s", get_date( snaps[at] ), i->first );
 			changes.push_back( c );
 		}
 		else if(  i->second.value > old->second.value  &&  old->second.value > 0  ) {
 			const float growth = (float)(i->second.value - old->second.value) / (float)old->second.value;
 			c.score = 2.0f + fminf( 4.0f, growth * 20.0f ) + fminf( 1.0f, (float)(i->second.value - old->second.value) / 2000.0f );
+			c.kind = "town";
 			c.text = format( "film_cmp_town %s %s %s %s", i->first, number( old->second.value ), number( i->second.value ), number( (sint64)(growth * 100.0f + 0.5f) ) );
 			towns.push_back( c );
 		}
@@ -365,6 +373,7 @@ static std::vector<change_t> get_changes( const std::vector<snapshot_t> &snaps )
 			c.at = get_tile( i->second.pos );
 			c.load = last.save;
 			c.from = first.save;
+			c.kind = "use";
 			c.text = format( "film_cmp_halt_use %s %s %s", i->first, number( old->second.value ), number( i->second.value ) );
 			busier.push_back( c );
 		}
@@ -376,8 +385,10 @@ static std::vector<change_t> get_changes( const std::vector<snapshot_t> &snaps )
 	if(  !first.best.empty()  &&  !last.best.empty()  &&  first.best[0] != last.best[0]  ) {
 		c.score = 3.0f;
 		c.at = "convoy:" + last.best[0];
+		std::replace( c.at.begin(), c.at.end(), '"', '\'' );
 		c.load = last.save;
 		c.from = first.save;
+		c.kind = "best";
 		c.text = format( "film_cmp_best %s %s", first.best[0], last.best[0] );
 		changes.push_back( c );
 	}
@@ -410,7 +421,7 @@ static bool read_cached( const std::string &save, std::string &text )
 }
 
 
-std::string film_compare_t::compare( karte_t *welt, const std::string &prefix, bool keep_game, std::string &error )
+std::string film_compare_t::compare( karte_t *welt, const std::string &prefix, load_t load, std::string &error )
 {
 	const std::vector<std::string> saves = film_plan_t::get_saves( prefix, 24 );
 	if(  saves.size() < 2  ) {
@@ -423,7 +434,12 @@ std::string film_compare_t::compare( karte_t *welt, const std::string &prefix, b
 	for(  uint i = 0;  i < saves.size();  i++  ) {
 		need_load |= !read_cached( saves[i], summaries[i] );
 	}
+	const bool keep_game = load == KEEP_GAME;
 	if(  need_load  ) {
+		if(  load == NO_LOAD  ) {
+			error = "Compare the savegames first (button in the window \"Record a film\").";
+			return "";
+		}
 		if(  env_t::networkmode  ) {
 			error = "Savegames cannot be loaded in network games.";
 			return "";
@@ -470,7 +486,7 @@ std::string film_compare_t::compare( karte_t *welt, const std::string &prefix, b
 	for(  uint i = 0;  i < changes.size();  i++  ) {
 		char score[16];
 		sprintf( score, "%.1f", changes[i].score );
-		text += std::string( "change score=" ) + score + " at=\"" + changes[i].at + "\" load=\"" + changes[i].load + "\" from=\"" + changes[i].from + "\" text=\"" + changes[i].text + "\"\n";
+		text += std::string( "change score=" ) + score + " kind=" + changes[i].kind + " at=\"" + changes[i].at + "\" load=\"" + changes[i].load + "\" from=\"" + changes[i].from + "\" text=\"" + changes[i].text + "\"\n";
 	}
 	if(  changes.empty()  ) {
 		text += "# no changes found\n";
@@ -506,4 +522,80 @@ std::string film_compare_t::get_best( const std::string &comparison, unsigned co
 		}
 	}
 	return result;
+}
+
+
+/// value of key="value" or key=value in a line
+static std::string get_value( const std::string &line, const char *key )
+{
+	const std::string k = std::string( " " ) + key + "=";
+	const size_t pos = line.find( k );
+	if(  pos == std::string::npos  ) {
+		return "";
+	}
+	size_t start = pos + k.size();
+	if(  start < line.size()  &&  line[start] == '"'  ) {
+		start++;
+		const size_t end = line.find( '"', start );
+		return line.substr( start, end == std::string::npos ? std::string::npos : end - start );
+	}
+	const size_t end = line.find( ' ', start );
+	return line.substr( start, end == std::string::npos ? std::string::npos : end - start );
+}
+
+
+static std::vector<std::string> get_lines( const std::string &text, const char *start )
+{
+	std::vector<std::string> lines;
+	const size_t n = strlen( start );
+	size_t pos = 0;
+	while(  pos < text.size()  ) {
+		size_t end = text.find( '\n', pos );
+		if(  end == std::string::npos  ) {
+			end = text.size();
+		}
+		if(  text.compare( pos, n, start ) == 0  ) {
+			lines.push_back( text.substr( pos, end - pos ) );
+		}
+		pos = end + 1;
+	}
+	return lines;
+}
+
+
+std::vector<change_t> film_compare_t::read_changes( const std::string &comparison )
+{
+	std::vector<change_t> changes;
+	const std::vector<std::string> lines = get_lines( comparison, "change " );
+	for(  uint i = 0;  i < lines.size();  i++  ) {
+		change_t c;
+		c.score = (float)atof( get_value( lines[i], "score" ).c_str() );
+		c.kind = get_value( lines[i], "kind" );
+		c.at = get_value( lines[i], "at" );
+		c.load = get_value( lines[i], "load" );
+		c.from = get_value( lines[i], "from" );
+		c.text = get_value( lines[i], "text" );
+		if(  !c.at.empty()  &&  !c.load.empty()  ) {
+			changes.push_back( c );
+		}
+	}
+	return changes;
+}
+
+
+std::vector<std::pair<std::string, std::string> > film_compare_t::read_saves( const std::string &comparison )
+{
+	std::vector<std::pair<std::string, std::string> > saves;
+	const std::vector<std::string> lines = get_lines( comparison, "save " );
+	for(  uint i = 0;  i < lines.size();  i++  ) {
+		// save NAME YEAR-MONTH ...
+		const size_t a = lines[i].find( ' ', 5 ), b = lines[i].find( ' ', a + 1 );
+		if(  a == std::string::npos  ) {
+			continue;
+		}
+		const std::string date = lines[i].substr( a + 1, b == std::string::npos ? std::string::npos : b - a - 1 );
+		const size_t dash = date.find( '-' );
+		saves.push_back( std::make_pair( lines[i].substr( 5, a - 5 ), dash == std::string::npos ? date : format( "film_cmp_date %s %s", date.substr( 0, dash ), date.substr( dash + 1 ) ) ) );
+	}
+	return saves;
 }

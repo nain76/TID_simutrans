@@ -1695,3 +1695,15 @@ film_cmp_halt_use %s %s %s
 %s: %s passengers a month, now %s
 film_cmp_best %s %s
 The best convoy was %s, now %s
+film_kind_changes
+Changes between savegames
+film_changes_title %s %s
+Changes from %s to %s
+film_changes_before %s
+%s
+No changes of this company, therefore the film shows all changes.
+No changes of this company, therefore the film shows all changes.
+No changes between the savegames, therefore the film shows the current map.
+No changes between the savegames, therefore the film shows the current map.
+Compare the savegames first (button in the window "Record a film").
+Compare the savegames first (button in the window "Record a film").
